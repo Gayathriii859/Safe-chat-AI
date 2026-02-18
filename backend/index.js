@@ -35,7 +35,10 @@ app.use(cors({
     // Allow requests with no origin (mobile apps, curl, etc.)
     if (!origin) return callback(null, true);
     
-    if (allowedOrigins.includes(origin) || origin.endsWith('.netlify.app')) {
+    if (allowedOrigins.includes(origin) || 
+        origin.endsWith('.netlify.app') || 
+        origin.endsWith('.up.railway.app') ||
+        origin.endsWith('.railway.app')) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
@@ -112,7 +115,10 @@ const io = new IOServer(server, {
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
       
-      if (allowedOrigins.includes(origin) || origin.endsWith('.netlify.app')) {
+      if (allowedOrigins.includes(origin) || 
+          origin.endsWith('.netlify.app') || 
+          origin.endsWith('.up.railway.app') ||
+          origin.endsWith('.railway.app')) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
