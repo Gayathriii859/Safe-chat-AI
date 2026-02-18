@@ -19,7 +19,31 @@ const Annotation = require('./models/annotation');
 const Conversation = require('./models/conversation');
 
 const app = express();
-app.use(cors());
+
+// CORS configuration for production and development
+const allowedOrigins = [
+  'http://localhost:8080',
+  'http://localhost:5173',
+  'http://localhost:3000',
+  process.env.FRONTEND_URL,
+  // Add your Netlify URL here after deployment
+  // Example: 'https://your-app.netlify.app'
+].filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, etc.)
+    if (!origin) return callback(null, true);
+    
+    if (allowedOrigins.includes(origin) || origin.endsWith('.netlify.app')) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true
+}));
+
 app.use(express.json());
 
 // File upload configuration
@@ -85,8 +109,19 @@ const authMiddleware = async (req, res, next) => {
 const server = http.createServer(app);
 const io = new IOServer(server, {
   cors: {
-    origin: '*',
-  }
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      
+      if (allowedOrigins.includes(origin) || origin.endsWith('.netlify.app')) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST']
+  },
+  transports: ['websocket', 'polling']
 });
 
 // Track online users and typing status
