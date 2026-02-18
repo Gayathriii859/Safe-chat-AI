@@ -1,0 +1,346 @@
+
+# Emotion Shield AI — Full-Stack Chat with Moderation & Emotion Detection
+
+This repository implements a realtime chat application with built-in moderation and emotion-detection tooling. It’s a full-stack project combining a React + Vite frontend, Node/Express + Socket.IO backend, MongoDB persistence, and optional ML training (Hugging Face Transformers) for safety & emotion models.
+
+## Table of contents
+
+- Project Overview
+- Architecture & Data Flow
+- Quick Start (Developer Setup)
+- Backend Setup
+- Frontend Setup
+- ML Training (Optional)
+- Implemented Features
+- Troubleshooting
+- Next Steps / Future Improvements
+- Contributors
+- License
+
+---
+
+## Project Overview
+
+Emotion Shield AI provides a realtime, per-user chat that emphasizes safety and resilience. Key principles:
+
+- Realtime messaging using Socket.IO with per-conversation rooms and low-latency delivery.
+- Optimistic UI with durable client-side persistence so outgoing messages don’t disappear while awaiting server acknowledgement.
+- Async browser storage: an IndexedDB-backed `window.storage` API is used instead of synchronous `localStorage`/`sessionStorage` calls.
+- ML-driven moderation & emotion detection: scripts and helpers are provided under `backend/ml` to train and evaluate safety/emotion models locally using Hugging Face tools.
+
+This README is organized for developers and maintainers; follow the Quick Start to run locally.
+
+## Architecture & Data Flow
+
+1. App startup: the frontend imports `window.storage` early so any saved JWT token and cached messages are loaded before the UI mounts.
+2. Sending a message (optimistic flow): the client creates an optimistic message with a `client_temp_id`, saves it to IndexedDB via `window.storage.saveMessage`, displays it immediately (delivery state `sending`), and emits `send_message` over Socket.IO including `client_temp_id`.
+3. Server persistence & ack: the backend persists the message and emits `message_sent` (ack) and `message` (broadcast) events that include `client_temp_id` so clients can reconcile optimistic items with canonical server data.
+4. Reconciliation: the client replaces the optimistic message (or updates it) when the ack arrives; if `client_temp_id` is missing the client attempts fuzzy matching by content/time to avoid duplicates.
+5. Clear conversation: the client clears local IndexedDB for the conversation, calls `DELETE /api/conversations/:id/messages`, the server deletes stored messages and broadcasts `conversation_cleared` to participants.
+
+## Quick Start (Developer Setup)
+
+Prerequisites
+
+- Node.js 16+ and npm
+- MongoDB (local or remote)
+- Python 3.9+ (only required if you plan to run the ML pipeline)
+
+Clone & install
+
+```powershell
+git clone <repo-url> emotion-shield-ai
+cd emotion-shield-ai
+npm install
+```
+
+Then start backend and frontend (see the detailed sections below). If you prefer, run frontend and backend in separate terminals.
+
+## Backend Setup
+
+Location: `backend/`
+
+Minimum environment variables (example PowerShell)
+
+```powershell
+$env:MONGODB_URI = 'mongodb://localhost:27017/emotion-shield'
+$env:JWT_SECRET = 'dev-secret'
+$env:PORT = 4000
+```
+
+Install and start
+
+```powershell
+cd backend
+npm install
+npm start
+```
+
+Key API endpoints (summary)
+
+- `POST /api/auth/login` — authenticate (returns JWT) — implementation varies with your auth provider
+- `GET /api/conversations` — list conversations for current user
+- `GET /api/conversations/:id/messages` — fetch messages for a conversation
+- `POST /api/messages` — create a message (HTTP fallback to Socket.IO)
+- `DELETE /api/conversations/:id/messages` — clear messages for a conversation (server-side)
+- `POST /api/messages/:id/flag` — flag a message for moderation (frontend calls this; server persistence endpoint optional)
+
+Socket events (Socket.IO)
+
+- Client -> Server: `send_message` (include `client_temp_id` for reconciliation)
+- Server -> Client: `message_sent` (ack including `client_temp_id`) and `message` (broadcast)
+- Server -> Client: `conversation_cleared` — broadcasted after server clears messages
+
+Auth
+
+- Protected endpoints expect `Authorization: Bearer <token>`; frontend loads token from `window.storage` at startup and attaches it to requests and socket auth.
+
+## Frontend Setup
+
+Location: `frontend/` (source code under `src/` at repository root)
+
+Install and run
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Important files
+
+- `src/lib/windowStorage.ts` — async IndexedDB wrapper used across the app; provides `getItem`, `setItem`, `saveMessage`, `getMessagesByConversation`, `clearConversation`, etc.
+- `src/components/ChatInterface.tsx` — chat UI and core optimistic-reconciliation logic; contains send flow, socket handlers (`message`, `message_sent`, `conversation_cleared`), export-to-CSV and flagging UI.
+- `src/main.tsx` — imports `./lib/windowStorage` early to ensure token/session persistence before the app mounts.
+
+Notes
+
+- Do not use `localStorage` or `sessionStorage` — the codebase uses `window.storage` for async persistence.
+- The client supports optional client-side E2EE code paths; when keys are unavailable a fallback placeholder is shown.
+- Ensure `VITE_BACKEND_URL` is set in `.env` or your environment if the backend runs on a non-default host.
+
+## ML Training (Optional)
+
+Location: `backend/ml/`
+
+This project includes helper scripts to synthesize safety datasets from lexicons and a Hugging Face training pipeline for emotion and safety classifiers.
+
+Setup (PowerShell)
+
+```powershell
+cd backend/ml
+python -m venv .venv
+. .venv\Scripts\Activate.ps1
+python -m pip install -U pip
+pip install -r requirements_ml.txt
+```
+
+Generate a synthetic safety CSV from lexicons
+
+```powershell
+python make_safety_dataset_from_lexicons.py --lexicons en.txt hi.txt --out safety_lexicons.csv --neg-mult 3
+```
+
+Train safety-only model (example)
+
+```powershell
+python train_pipeline.py --custom-safety-dataset safety_lexicons.csv --skip-emotion --safety-model distilroberta-base --output-dir ./ml-models --epochs 3 --batch-size 8
+```
+
+Notes
+
+- Training full models requires GPU resources. Use `distilroberta-base` for quick experiments.
+- The repository includes a synthesized `backend/ml/safety_lexicons.csv` (positive examples). Run the helper locally to produce negatives/neutral examples and rebalance.
+
+## Implemented Features
+
+- Async client storage (`window.storage`) for tokens, messages, and app state (IndexedDB).
+- Optimistic message sending with `client_temp_id` and durable local persistence.
+- Socket.IO realtime messaging with per-conversation rooms and presence signalling.
+- Conversation Clear flow (client local clear + server delete + socket broadcast).
+- Export conversation to CSV from local storage.
+- Per-message Flagging UI (frontend posts to `/api/messages/:id/flag`).
+- ML training scaffolding for safety & emotion detection — lexicon augmentation helpers included.
+
+## Troubleshooting
+
+- Python / ML issues: if `python` is not found, install Python 3.9+ and ensure it's on your PATH. Use the venv workflow in the ML section.
+- Backend CORS/connection: ensure `VITE_BACKEND_URL` points at the backend and MongoDB is reachable at `MONGODB_URI`.
+- Message reconciliation issues: server must return `client_temp_id` in ack payloads; client also supports fuzzy matching if `client_temp_id` is not provided.
+
+## Next Steps / Future Improvements
+
+- Implement server-side persistence for message flags (`POST /api/messages/:id/flag`) and add a Moderator dashboard to review and resolve flags.
+- Add automated tests for optimistic reconciliation and clear-conversation flows.
+- Harden E2EE key exchange and add tests for encrypted message round-trips.
+- Add CI checks to validate ML scripts/datasets (dry-run training or dataset linting).
+
+## Contributors
+
+Name | Role | GitHub
+---|---:|---
+Chanikya Chowdary Samineni | Full-Stack Developer | @Chanikyachowdarysamineni
+
+## License
+
+MIT License
+
+Copyright © 2025 Emotion Shield AI
+
+---
+
+If you want, I can now implement the backend `POST /api/messages/:id/flag` endpoint and a minimal Moderator UI, or run the frontend/backend locally and perform an end-to-end smoke test. Pick one and I’ll proceed.
+
+
+---
+
+## Project overview
+
+- Frontend: Vite + React + TypeScript. Uses an asynchronous IndexedDB-backed API exposed as `window.storage` for all persistent client state (tokens, messages, E2EE keys). This avoids synchronous storage usage and prevents logout-on-refresh.
+- Backend: Node.js + Express + Socket.IO + Mongoose (MongoDB). JWT-based auth protects APIs and sockets.
+- ML: Scripts in `backend/ml` implement a Hugging Face-based training pipeline for emotion (GoEmotions) and safety classifiers. Helper scripts turn lexicon files into synthetic safety datasets.
+
+## Architecture & data flow (short)
+
+1. The frontend imports `window.storage` early so an auth token is available before the app mounts.
+2. Users send messages optimistically: the client writes an optimistic message locally with a `client_temp_id`, emits the message over Socket.IO (or HTTP fallback). The server saves the message and responds with an acknowledgement that includes `client_temp_id` so the client can reconcile and avoid duplicates.
+3. Clearing a conversation is a coordinated operation: the client clears local IndexedDB, sends a server request to delete messages, and the server broadcasts a `conversation_cleared` socket event so peers remove the conversation from their views.
+
+## Quick start — developer (Windows / PowerShell)
+
+Prerequisites
+- Node.js 16+ (or supported LTS)
+- npm
+- MongoDB (local or remote)
+- Python 3.9+ (only required for ML training)
+
+Clone and install
+
+```powershell
+git clone <repo-url> D:\projects\emotion-shield-ai-main
+cd D:\projects\emotion-shield-ai-main
+npm install
+```
+
+Start backend
+
+```powershell
+cd backend
+# set environment variables (PowerShell example)
+$env:MONGODB_URI = 'mongodb://localhost:27017/emotion-shield'
+$env:JWT_SECRET = 'dev-secret'
+$env:PORT = 4000
+npm start
+```
+
+Start frontend (from repository root)
+
+```powershell
+npm run dev
+# or if you prefer to run only frontend:
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend expects a backend URL. Set `VITE_BACKEND_URL` in `.env` or export it in your shell. By default the frontend will try `http://localhost:4000`.
+
+## Backend — env & API summary
+
+Location: `backend/`
+
+Minimum env vars
+- `MONGODB_URI` — MongoDB connection string
+- `JWT_SECRET` — JWT signing secret
+- `PORT` — backend port (defaults to 4000)
+
+Key endpoints (summary; refer to source for exact shapes)
+- `GET /api/conversations` — list user conversations
+- `GET /api/conversations/:id/messages` — fetch messages in a conversation
+- `POST /api/messages` — create a message (HTTP fallback)
+- `DELETE /api/conversations/:id/messages` — clear all messages in a conversation (server-side delete + broadcast)
+- `POST /api/messages/:id/flag` — flag a message for moderation (frontend already calls this; server endpoint can be wired to persist flags and notify moderators)
+
+Socket events
+- client -> server: `send_message` (include `client_temp_id` for reconciliation)
+- server -> client: `message_sent` (ack including `client_temp_id`) and `message` (broadcast)
+- `conversation_cleared` — broadcasted after server-side clearing
+
+Auth
+- Protected endpoints require `Authorization: Bearer <token>` header. Token is loaded from `window.storage` on the client.
+
+## Frontend — important details
+
+Location: `src/`
+
+- `src/lib/windowStorage.ts` — async IndexedDB shim used by the app. Use `window.storage.getItem` / `setItem` and message helpers (`saveMessage`, `getMessagesByConversation`, `clearConversation`).
+- `src/components/ChatInterface.tsx` — core chat UI. Implements optimistic UI with `client_temp_id`, reconciliation with server acks and socket `message` events, conversation clearing, CSV export and message flagging.
+- TS config: `src/vite-env.d.ts` contains helpful module declarations (e.g., for '*.css').
+
+UX notes
+- Incoming encrypted messages are handled by a decrypt helper with a fallback placeholder when client-side E2EE keys are not available.
+
+## ML training — how to run locally
+
+Location: `backend/ml/`
+
+Prerequisites: Python 3.9+, pip, optionally CUDA + PyTorch for GPU training.
+
+1. Create a venv and install ML deps
+
+```powershell
+cd backend/ml
+python -m venv .venv
+. .venv\Scripts\Activate.ps1
+python -m pip install -U pip
+pip install -r requirements_ml.txt
+```
+
+2. (Optional) Build a safety dataset from lexicons
+
+```powershell
+python make_safety_dataset_from_lexicons.py --lexicons en.txt hi.txt --out safety_lexicons.csv --neg-mult 3
+```
+
+3. Train (safety-only example)
+
+```powershell
+python train_pipeline.py --custom-safety-dataset safety_lexicons.csv --skip-emotion --safety-model distilroberta-base --output-dir ./ml-models --epochs 3 --batch-size 8
+```
+
+Notes
+- The repository contains a synthesized `backend/ml/safety_lexicons.csv` (lexicon-derived positives). For a balanced dataset, run the helper locally to generate neutral negatives.
+- Use `--skip-emotion` to train the safety model only. For full multi-task training set up GoEmotions access or let the script download the dataset.
+
+## Implemented features
+
+- Async client storage (`window.storage`) — no localStorage usage
+- Optimistic message sending with `client_temp_id` and robust reconciliation
+- Realtime Socket.IO messaging with per-conversation rooms
+- Clear conversation (client + server + broadcast)
+- Export conversation CSV
+- Flag message (frontend UI — backend moderation endpoints to be wired)
+- ML training scripts and lexicon helper for safety data augmentation
+
+## Troubleshooting
+
+- If the ML scripts fail because Python isn't found: install Python 3.9+ and ensure it's on `PATH`. Use the `venv` workflow described above.
+- If the frontend can't load due to missing backend: ensure `VITE_BACKEND_URL` points at the running backend and set CORS appropriately in the backend.
+- If message reconciliation doesn't match: the server must include `client_temp_id` in acknowledgement payloads; the client also tries fuzzy matching by content/time if `client_temp_id` is missing.
+
+## Next steps (recommended)
+
+- Implement a server-side moderation endpoint (persist flags) and a moderator dashboard for reviewing flagged messages.
+- Add unit / integration tests for optimistic reconciliation and conversation clearing flows.
+- Provide automated dataset balancing and validation steps in `backend/ml` and CI job to verify ML script correctness (dry-run).
+- Harden E2EE path: add client-side key exchange flow and tests for encrypted message round-trip.
+
+---
+
+If you'd like, I can now:
+
+- Add the backend `POST /api/messages/:id/flag` implementation and a simple moderator UI.
+- Generate a concise developer checklist and small troubleshooting script for local dev.
+- Help run the ML pipeline locally step-by-step (you can paste console logs here and I'll interpret errors and next fixes).
+
+Happy to continue — tell me which follow-up you'd like first.
