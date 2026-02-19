@@ -4,7 +4,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { ScrollArea } from './ui/scroll-area';
 import { Card } from './ui/card';
-import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud } from 'lucide-react';
+import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X } from 'lucide-react';
 import MessageAnalysis from './MessageAnalysis';
 import { analyzeMessage } from '../lib/ml-analyzer';
 import nacl from 'tweetnacl';
@@ -76,6 +76,8 @@ export default function ChatInterface(): JSX.Element {
   const [typingUsers, setTypingUsers] = useState<Record<string, Set<string>>>({}); // conversationId -> Set of userIds
   const [isConnected, setIsConnected] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [showMobileChat, setShowMobileChat] = useState(false); // Toggle between list and chat on mobile
+  const [showMobileMenu, setShowMobileMenu] = useState(false); // Mobile navigation menu
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const socketRef = useRef<any>(null);
@@ -897,92 +899,169 @@ socketRef.current.on('pong', (data: any) => {
 
   const handleConversationClick = async (convId: string) => {
     setSelectedConversationId(convId);
+    setShowMobileChat(true); // Show chat on mobile
     navigate(`/chat/${convId}`);
     await fetchMessages(convId);
   };
 
   return (
-    <div className="flex h-screen bg-background">
-      <div className="flex-1 flex flex-col">
+    <div className="flex h-screen bg-background overflow-hidden">
+      <div className="flex-1 flex flex-col max-w-full">
         {/* Header */}
-        <div className="border-b border-border bg-card p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 sm:gap-3">
-              <div className="p-2 rounded-lg bg-gradient-primary shadow-glow">
-                <Shield className="w-5 h-5 sm:w-6 sm:h-6 text-primary-foreground" />
+        <div className="border-b border-border bg-card p-3 md:p-4 flex-shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            {/* Left side - Logo and back button */}
+            <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0 min-w-0">
+              {/* Back button on mobile when in chat view */}
+              {showMobileChat && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="md:hidden p-2"
+                  onClick={() => setShowMobileChat(false)}
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </Button>
+              )}
+              
+              <div className="p-1.5 md:p-2 rounded-lg bg-gradient-primary shadow-glow flex-shrink-0">
+                <Shield className="w-5 h-5 md:w-6 md:h-6 text-primary-foreground" />
               </div>
-              <div>
-                <h1 className="text-lg sm:text-2xl font-bold text-foreground">Safe Chat AI</h1>
-                <p className="text-xs sm:text-sm text-muted-foreground hidden sm:block">
-                  {isModelLoaded ? 'Real-time content moderation active' : 'Loading models...'}
+              
+              <div className="min-w-0 flex-1">
+                <h1 className="text-base md:text-xl lg:text-2xl font-bold text-foreground truncate">
+                  Safe Chat AI
+                </h1>
+                <p className="text-xs text-muted-foreground hidden lg:block">
+                  {isModelLoaded ? 'Real-time moderation active' : 'Loading...'}
                 </p>
-
-                {/* Search */}
-                <div className="mt-3 relative">
-                  <Input
-                    placeholder="Search users by username..."
-                    value={searchQuery}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-                    className="w-full sm:w-64"
-                  />
-                  {(searchResults.length > 0 || (searchQuery && !isSearching)) && (
-                    <div className="absolute z-50 mt-1 w-full sm:w-64 bg-card border border-border rounded shadow-lg max-h-64 overflow-auto">
-                      {searchResults.length > 0 ? (
-                        searchResults.map((p) => (
-                          <div
-                            key={p.user_id}
-                            className="p-2 hover:bg-accent/20 cursor-pointer"
-                            onClick={() => startConversationWith(p)}
-                          >
-                            <div className="flex items-center justify-between">
-                              <div className="text-sm font-medium">{p.username}</div>
-                              <div className="text-xs text-muted-foreground">{p.user_id.substring(0, 8)}</div>
-                            </div>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="p-2 text-sm text-muted-foreground">No users found</div>
-                      )}
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
 
-            {/* Navigation */}
-            <div className="flex items-center gap-2">
-              <Link to="/">
-                <Button variant="outline" size="sm">
+            {/* Right side - Navigation */}
+            <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
+              {/* Mobile menu button */}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="md:hidden p-2"
+                onClick={() => setShowMobileMenu(!showMobileMenu)}
+              >
+                {showMobileMenu ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </Button>
+
+              {/* Desktop navigation */}
+              <div className="hidden md:flex items-center gap-2">
+                <Link to="/">
+                  <Button variant="ghost" size="sm">
+                    <Home className="w-4 h-4 mr-1" />
+                    <span className="hidden lg:inline">Home</span>
+                  </Button>
+                </Link>
+                <Link to="/dashboard">
+                  <Button variant="ghost" size="sm">
+                    <LayoutDashboard className="w-4 h-4 mr-1" />
+                    <span className="hidden lg:inline">Dashboard</span>
+                  </Button>
+                </Link>
+                <Link to="/profile">
+                  <Button variant="ghost" size="sm">
+                    <User className="w-4 h-4 mr-1" />
+                    <span className="hidden lg:inline">Profile</span>
+                  </Button>
+                </Link>
+                <Button variant="ghost" size="sm" onClick={signOut}>
+                  <LogOut className="w-4 h-4 mr-1" />
+                  <span className="hidden lg:inline">Sign Out</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile menu dropdown */}
+          {showMobileMenu && (
+            <div className="md:hidden mt-3 flex flex-col gap-2 border-t border-border pt-3">
+              <Link to="/" onClick={() => setShowMobileMenu(false)}>
+                <Button variant="ghost" size="sm" className="w-full justify-start">
                   <Home className="w-4 h-4 mr-2" />
                   Home
                 </Button>
               </Link>
-              <Link to="/dashboard">
-                <Button variant="outline" size="sm">
+              <Link to="/dashboard" onClick={() => setShowMobileMenu(false)}>
+                <Button variant="ghost" size="sm" className="w-full justify-start">
                   <LayoutDashboard className="w-4 h-4 mr-2" />
                   Dashboard
                 </Button>
               </Link>
-              <Link to="/profile">
-                <Button variant="outline" size="sm">
+              <Link to="/profile" onClick={() => setShowMobileMenu(false)}>
+                <Button variant="ghost" size="sm" className="w-full justify-start">
                   <User className="w-4 h-4 mr-2" />
                   Profile
                 </Button>
               </Link>
-              <Button variant="outline" size="sm" onClick={signOut}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  signOut();
+                }}
+              >
                 <LogOut className="w-4 h-4 mr-2" />
                 Sign Out
               </Button>
             </div>
-          </div>
+          )}
+
+          {/* Search - only show on conversation list view or desktop */}
+          {(!showMobileChat || window.innerWidth >= 768) && (
+            <div className="mt-3 relative">
+              <Input
+                placeholder="Search users..."
+                value={searchQuery}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
+                className="w-full text-sm"
+              />
+              {(searchResults.length > 0 || (searchQuery && !isSearching)) && (
+                <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-lg shadow-xl max-h-60 overflow-auto">
+                  {searchResults.length > 0 ? (
+                    searchResults.map((p) => (
+                      <div
+                        key={p.user_id}
+                        className="p-3 hover:bg-accent/20 cursor-pointer active:bg-accent/30 transition-colors"
+                        onClick={() => {
+                          startConversationWith(p);
+                          setSearchQuery('');
+                        }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="text-sm font-medium">{p.username}</div>
+                          <div className="text-xs text-muted-foreground">{p.user_id.substring(0, 8)}</div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="p-3 text-sm text-muted-foreground text-center">No users found</div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar - Conversations List */}
-          <div className="w-full sm:w-1/3 md:w-1/4 lg:w-1/3 border-r border-border overflow-y-auto">
-            <div className="p-2">
+          <div className={`
+            w-full md:w-80 lg:w-96 
+            border-r border-border 
+            flex-shrink-0
+            ${showMobileChat ? 'hidden md:flex' : 'flex'}
+            flex-col
+          `}>
+            <div className="p-2 md:p-3 overflow-y-auto flex-1">
               {conversations.length === 0 ? (
-                <div className="p-8 text-center text-muted-foreground">
+                <div className="p-6 md:p-8 text-center text-muted-foreground">
                   <p className="text-sm">No conversations yet</p>
                   <p className="text-xs mt-2">Search for a user to start chatting</p>
                 </div>
@@ -1005,37 +1084,40 @@ socketRef.current.on('pong', (data: any) => {
                     return (
                       <div
                         key={conv.id}
-                        className={`p-3 rounded-lg cursor-pointer transition-colors ${
-                          isActive
-                            ? 'bg-accent/20 border border-primary'
-                            : 'border border-border hover:bg-accent/10'
-                        }`}
+                        className={`
+                          p-3 md:p-4 rounded-lg cursor-pointer transition-all
+                          touch-manipulation active:scale-98
+                          ${isActive
+                            ? 'bg-accent/30 border-2 border-primary shadow-sm'
+                            : 'border border-border hover:bg-accent/10 active:bg-accent/20'
+                          }
+                        `}
                         onClick={() => handleConversationClick(conv.id)}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-3 flex-1 min-w-0">
                             <div className="relative flex-shrink-0">
-                              <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-sm font-semibold text-primary-foreground">
+                              <div className="w-11 h-11 md:w-12 md:h-12 rounded-full bg-primary/20 flex items-center justify-center text-sm md:text-base font-semibold text-primary-foreground">
                                 {name.charAt(0).toUpperCase()}
                               </div>
                               {isOnline && (
-                                <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-card"></div>
+                                <div className="absolute bottom-0 right-0 w-3 h-3 md:w-3.5 md:h-3.5 bg-green-500 rounded-full border-2 border-card"></div>
                               )}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium truncate">{name}</span>
+                              <div className="flex items-center gap-2 mb-0.5">
+                                <span className="font-semibold text-sm md:text-base truncate">{name}</span>
                                 {isOnline && (
-                                  <span className="text-xs text-green-500">●</span>
+                                  <span className="text-xs text-green-500 flex-shrink-0">●</span>
                                 )}
                               </div>
-                              <div className="text-sm text-muted-foreground truncate">{preview}</div>
+                              <div className="text-xs md:text-sm text-muted-foreground truncate">{preview}</div>
                             </div>
                           </div>
                           <div className="text-right flex-shrink-0 ml-2">
-                            <div className="text-xs text-muted-foreground">{time}</div>
+                            <div className="text-xs text-muted-foreground whitespace-nowrap">{time}</div>
                             {c.unread > 0 && (
-                              <div className="mt-1 inline-block bg-red-500 text-white text-xs px-2 py-0.5 rounded-full">
+                              <div className="mt-1 inline-flex items-center justify-center bg-primary text-primary-foreground text-xs font-semibold px-2 py-0.5 rounded-full min-w-[20px]">
                                 {c.unread}
                               </div>
                             )}
@@ -1050,9 +1132,13 @@ socketRef.current.on('pong', (data: any) => {
           </div>
 
           {/* Chat Area */}
-          <div className="hidden sm:flex flex-1 flex-col">
-            <div className="flex items-center justify-between px-4 pt-3">
-              <div className="text-sm text-muted-foreground">
+          <div className={`
+            flex-1 flex flex-col min-w-0
+            ${showMobileChat ? 'flex' : 'hidden md:flex'}
+          `}>
+            {/* Chat header with actions */}
+            <div className="flex items-center justify-between px-3 md:px-4 py-2 md:py-3 border-b border-border bg-card/50 flex-shrink-0">
+              <div className="text-xs md:text-sm text-muted-foreground truncate">
                 {selectedConversationId || conversationId ? (
                   <>
                     Messages: <span className="font-medium">{messages.length}</span>
@@ -1116,12 +1202,13 @@ socketRef.current.on('pong', (data: any) => {
                       }
                     }}
                   >
-                    Clear chat
+                    <span className="hidden md:inline">Clear chat</span>
+                    <span className="md:hidden">Clear</span>
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="ml-2"
+                    className="ml-1 md:ml-2"
                     onClick={async () => {
                       const cid = selectedConversationId || conversationId;
                       if (!cid) return;
@@ -1161,45 +1248,48 @@ socketRef.current.on('pong', (data: any) => {
                       }
                     }}
                   >
-                    <DownloadCloud className="w-4 h-4 mr-2" />
-                    Export
+                    <DownloadCloud className="w-4 h-4 md:mr-2" />
+                    <span className="hidden md:inline">Export</span>
                   </Button>
                 </div>
               )}
             </div>
-            <ScrollArea className="flex-1 p-4" ref={scrollRef}>
-              <div className="space-y-4 max-w-4xl mx-auto">
+
+            {/* Messages ScrollArea */}
+            <ScrollArea className="flex-1 p-2 md:p-4" ref={scrollRef}>
+              <div className="space-y-3 md:space-y-4 max-w-4xl mx-auto">
                 {messages.length === 0 ? (
-                  <Card className="p-8 text-center border-dashed">
-                    <Shield className="w-16 h-16 mx-auto mb-4 text-primary opacity-50" />
-                    <h2 className="text-xl font-semibold mb-2">Start a Safe Conversation</h2>
-                    <p className="text-muted-foreground">
+                  <Card className="p-6 md:p-8 text-center border-dashed">
+                    <Shield className="w-12 h-12 md:w-16 md:h-16 mx-auto mb-3 md:mb-4 text-primary opacity-50" />
+                    <h2 className="text-base md:text-xl font-semibold mb-2">Start a Safe Conversation</h2>
+                    <p className="text-xs md:text-sm text-muted-foreground">
                       Messages will be analyzed in real-time for abuse detection and emotion recognition.
                     </p>
                   </Card>
                 ) : (
                   messages.map((message) => (
                     <div key={message.id} className="animate-slide-up">
-                      <Card className="p-4 bg-card border-border">
-                        <div className="flex items-start gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-primary flex items-center justify-center text-sm font-semibold text-primary-foreground flex-shrink-0">
+                      <Card className="p-3 md:p-4 bg-card border-border">
+                        <div className="flex items-start gap-2 md:gap-3">
+                          <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-gradient-primary flex items-center justify-center text-xs md:text-sm font-semibold text-primary-foreground flex-shrink-0">
                             {(((message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))).charAt && ((message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))).charAt(0).toUpperCase()) || '?'}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">
-                              <span className="font-semibold text-foreground">
+                              <span className="font-semibold text-sm md:text-base text-foreground truncate">
                                 {(message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))}
                               </span>
-                              <span className="text-xs text-muted-foreground">
+                              <span className="text-xs text-muted-foreground flex-shrink-0">
                                 {new Date(message.created_at).toLocaleTimeString()}
                               </span>
                             </div>
-                            <p className="text-foreground mb-3 break-words">{message.content}</p>
-                            <div className="mt-2 flex gap-2">
+                            <p className="text-sm md:text-base text-foreground mb-2 md:mb-3 break-words leading-relaxed">{message.content}</p>
+                            <div className="mt-2 flex flex-wrap gap-2">
                               {!message.flagged && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
+                                  className="h-8 text-xs"
                                   onClick={async () => {
                                     try {
                                       const token = await window.storage.getItem('token');
@@ -1223,12 +1313,12 @@ socketRef.current.on('pong', (data: any) => {
                                     }
                                   }}
                                 >
-                                  <Flag className="w-3 h-3 mr-2" />
-                                  Flag
+                                  <Flag className="w-3 h-3 md:mr-1.5" />
+                                  <span className="hidden sm:inline">Flag</span>
                                 </Button>
                               )}
                               {message.flagged && (
-                                <div className="text-xs text-muted-foreground">Flagged</div>
+                                <div className="text-xs text-muted-foreground px-2 py-1">Flagged</div>
                               )}
                             </div>
                             {message.delivery === 'sending' && (
@@ -1276,8 +1366,8 @@ socketRef.current.on('pong', (data: any) => {
             </ScrollArea>
 
             {/* Message Input */}
-            <div className="border-t border-border bg-card p-4">
-              <div className="max-w-4xl mx-auto flex gap-2">
+            <div className="border-t border-border bg-card p-2 md:p-4 flex-shrink-0">
+              <div className="max-w-4xl mx-auto flex gap-1.5 md:gap-2">
                   <Input
                   value={input}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -1299,10 +1389,10 @@ socketRef.current.on('pong', (data: any) => {
                   }}
                   placeholder={
                     selectedConversationId || conversationId
-                      ? 'Type a message to analyze...'
-                      : 'Select a conversation to start messaging'
+                      ? 'Type a message...'
+                      : 'Select a conversation'
                   }
-                  className="flex-1 bg-background border-border text-foreground"
+                  className="flex-1 bg-background border-border text-foreground text-sm md:text-base h-10 md:h-10"
                   disabled={!isModelLoaded || !(selectedConversationId || conversationId)}
                 />
                 <Button
@@ -1313,25 +1403,27 @@ socketRef.current.on('pong', (data: any) => {
                     !isModelLoaded ||
                     !(selectedConversationId || conversationId)
                   }
-                  className="bg-gradient-primary text-primary-foreground shadow-glow hover:shadow-none transition-all"
+                  className="bg-gradient-primary text-primary-foreground shadow-glow hover:shadow-none transition-all h-10 w-10 md:h-10 md:w-10 p-0 flex-shrink-0"
                 >
-                  <Send className="w-4 h-4" />
+                  <Send className="w-4 h-4 md:w-5 md:h-5" />
                 </Button>
               </div>
-              <div className="max-w-4xl mx-auto flex items-center justify-between mt-2">
-                <div className="text-xs text-muted-foreground">{remainingChars} characters remaining</div>
-                {!isConnected && (
-                  <div className="text-xs text-red-500 flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                    {connectionError || 'Disconnected'}
-                  </div>
-                )}
-                {isConnected && (
-                  <div className="text-xs text-green-500 flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-green-500" />
-                    Connected
-                  </div>
-                )}
+              <div className="max-w-4xl mx-auto flex items-center justify-between mt-1.5 md:mt-2 text-xs">
+                <div className="text-muted-foreground truncate">{remainingChars} chars</div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {!isConnected && (
+                    <div className="flex items-center gap-1 text-red-500">
+                      <div className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-red-500 animate-pulse" />
+                      <span className="hidden sm:inline">{connectionError || 'Disconnected'}</span>
+                    </div>
+                  )}
+                  {isConnected && (
+                    <div className="flex items-center gap-1 text-green-500">
+                      <div className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-green-500" />
+                      <span className="hidden sm:inline">Connected</span>
+                    </div>
+                  )}
+                </div>
               </div>
               
               {/* Typing indicator */}
