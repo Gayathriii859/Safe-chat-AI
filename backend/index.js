@@ -37,13 +37,18 @@ app.use(cors({
     if (allowedOrigins.includes(origin) || 
         origin.endsWith('.netlify.app') || 
         origin.endsWith('.up.railway.app') ||
-        origin.endsWith('.railway.app')) {
+        origin.endsWith('.railway.app') ||
+        origin.endsWith('.onrender.com')) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
     }
   },
-  credentials: true
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Content-Range', 'X-Content-Range'],
+  maxAge: 86400
 }));
 
 app.use(express.json());
@@ -117,7 +122,8 @@ const io = new IOServer(server, {
       if (allowedOrigins.includes(origin) || 
           origin.endsWith('.netlify.app') || 
           origin.endsWith('.up.railway.app') ||
-          origin.endsWith('.railway.app')) {
+          origin.endsWith('.railway.app') ||
+          origin.endsWith('.onrender.com')) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
