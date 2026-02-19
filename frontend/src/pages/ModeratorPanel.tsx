@@ -160,16 +160,16 @@ const ModeratorPanel = () => {
         </div>
       </header>
 
-      <div className="container mx-auto px-4 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-8">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6">
           {/* Flagged Messages List */}
           <Card>
             <CardHeader>
-              <CardTitle>Flagged Messages</CardTitle>
-              <CardDescription>Messages detected as potentially abusive</CardDescription>
+              <CardTitle className="text-lg sm:text-xl">Flagged Messages</CardTitle>
+              <CardDescription className="text-sm">Messages detected as potentially abusive</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4 max-h-[600px] overflow-y-auto">
+              <div className="space-y-3 sm:space-y-4 max-h-[400px] sm:max-h-[600px] overflow-y-auto">
                 {messages.length === 0 ? (
                   <div className="text-center text-muted-foreground py-8">
                     No flagged messages at this time
@@ -178,17 +178,17 @@ const ModeratorPanel = () => {
                   messages.map((message) => (
                     <div
                       key={message.id}
-                      className={`p-4 border rounded-lg cursor-pointer transition-all ${
+                      className={`p-3 sm:p-4 border rounded-lg cursor-pointer transition-all ${
                         selectedMessage?.id === message.id
                           ? 'border-primary bg-primary/5'
                           : 'border-border hover:border-primary/50'
                       }`}
                       onClick={() => setSelectedMessage(message)}
                     >
-                      <div className="flex items-start justify-between mb-2">
-                        <span className="font-semibold">{message.profiles?.username}</span>
+                      <div className="flex items-start justify-between mb-2 gap-2">
+                        <span className="font-semibold text-sm sm:text-base truncate">{message.profiles?.username}</span>
                         <span
-                          className={`px-2 py-1 rounded text-xs ${
+                          className={`px-2 py-1 rounded text-xs flex-shrink-0 ${
                             message.severity === 'high'
                               ? 'bg-destructive/20 text-destructive'
                               : message.severity === 'medium'
@@ -199,8 +199,8 @@ const ModeratorPanel = () => {
                           {message.severity}
                         </span>
                       </div>
-                      <p className="text-sm mb-2">{message.content}</p>
-                      <div className="flex gap-2 text-xs text-muted-foreground">
+                      <p className="text-xs sm:text-sm mb-2 break-words">{message.content}</p>
+                      <div className="flex gap-2 text-xs text-muted-foreground flex-wrap">
                         <span>{message.abuse_type}</span>
                         <span>•</span>
                         <span>Score: {(message.abuse_score * 100).toFixed(0)}%</span>
@@ -215,8 +215,8 @@ const ModeratorPanel = () => {
           {/* Moderation Actions */}
           <Card>
             <CardHeader>
-              <CardTitle>Take Action</CardTitle>
-              <CardDescription>
+              <CardTitle className="text-lg sm:text-xl">Take Action</CardTitle>
+              <CardDescription className="text-sm">
                 {selectedMessage
                   ? 'Select an action and provide a reason'
                   : 'Select a message to take action'}
@@ -224,10 +224,10 @@ const ModeratorPanel = () => {
             </CardHeader>
             <CardContent>
               {selectedMessage ? (
-                <div className="space-y-4">
-                  <div className="p-4 border border-border rounded-lg bg-card">
-                    <div className="font-semibold mb-2">Selected Message:</div>
-                    <p className="text-sm mb-2">{selectedMessage.content}</p>
+                <div className="space-y-3 sm:space-y-4">
+                  <div className="p-3 sm:p-4 border border-border rounded-lg bg-card">
+                    <div className="font-semibold mb-2 text-sm sm:text-base">Selected Message:</div>
+                    <p className="text-xs sm:text-sm mb-2 break-words">{selectedMessage.content}</p>
                     <div className="text-xs text-muted-foreground">
                       By: {selectedMessage.profiles?.username}
                     </div>
@@ -272,16 +272,18 @@ const ModeratorPanel = () => {
                     />
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
                     <Button
                       onClick={handleModeratorAction}
                       disabled={!actionType || !reason.trim()}
                       className="flex-1"
+                      size="sm"
                     >
                       Apply Action
                     </Button>
                     <Button
                       variant="outline"
+                      size="sm"
                       onClick={() => {
                         setSelectedMessage(null);
                         setActionType('');

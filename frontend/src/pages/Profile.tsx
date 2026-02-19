@@ -148,13 +148,13 @@ const Profile = () => {
         </div>
       </header>
 
-      <div className="container mx-auto px-4 py-8 max-w-4xl">
-        <div className="grid gap-6">
+      <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-8 max-w-4xl">
+        <div className="grid gap-4 sm:gap-6">
           {/* Profile Info */}
           <Card>
             <CardHeader>
-              <CardTitle>Profile Information</CardTitle>
-              <CardDescription>Update your personal details</CardDescription>
+              <CardTitle className="text-lg sm:text-xl">Profile Information</CardTitle>
+              <CardDescription className="text-sm">Update your personal details</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
@@ -163,7 +163,7 @@ const Profile = () => {
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium">Username</label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <Input
                     value={username}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setUsername(e.target.value)}
@@ -174,45 +174,49 @@ const Profile = () => {
               </div>
               <div className="space-y-2">
                 <label className="text-sm font-medium">End-to-end encryption</label>
-                <div className="flex gap-2 items-center">
-                  <div className="text-sm text-muted-foreground">{publicKey ? 'Public key uploaded' : 'No public key uploaded'}</div>
-                  {!publicKey && (
-                    <Button onClick={handleGenerateAndUploadKey}>Generate & Upload Key</Button>
-                  )}
-                  {publicKey && (
-                    <Button variant="ghost" onClick={() => { navigator.clipboard?.writeText(publicKey); toast({ title: 'Copied', description: 'Public key copied to clipboard' }); }}>Copy Public Key</Button>
-                  )}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                    <div className="text-sm text-muted-foreground flex-grow">{publicKey ? 'Public key uploaded' : 'No public key uploaded'}</div>
+                    {!publicKey && (
+                      <Button onClick={handleGenerateAndUploadKey} size="sm" className="w-full sm:w-auto">Generate & Upload Key</Button>
+                    )}
+                    {publicKey && (
+                      <Button variant="ghost" size="sm" className="w-full sm:w-auto" onClick={() => { navigator.clipboard?.writeText(publicKey); toast({ title: 'Copied', description: 'Public key copied to clipboard' }); }}>Copy Public Key</Button>
+                    )}
+                  </div>
                   {/* Secret key import/export controls */}
-                  <div className="ml-4 flex items-center gap-2">
+                  <div className="flex flex-col gap-2 border-t pt-3">
                     {hasSecret ? (
-                      <>
-                        <div className="text-sm text-muted-foreground">Private key present</div>
-                        <Button variant="outline" onClick={async () => {
+                      <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                        <div className="text-sm text-muted-foreground flex-grow">Private key present</div>
+                        <div className="flex gap-2">
+                          <Button variant="outline" size="sm" onClick={async () => {
                           const sec = await window.storage.getItem('e2ee_secret');
                           if (!sec) { toast({ title: 'No secret', description: 'No secret key found', variant: 'destructive' }); return; }
                           await navigator.clipboard?.writeText(sec);
                           toast({ title: 'Copied', description: 'Private key copied to clipboard' });
                         }}>Export Secret</Button>
-                        <Button variant="ghost" onClick={async () => {
+                        <Button variant="ghost" size="sm" onClick={async () => {
                           await window.storage.removeItem('e2ee_secret');
                           setHasSecret(false);
                           toast({ title: 'Cleared', description: 'Private key removed from this browser' });
                         }}>Clear Secret</Button>
-                      </>
+                        </div>
+                      </div>
                     ) : (
-                      <>
+                      <div className="flex flex-col gap-2">
                         {!showImportForm ? (
-                          <Button variant="secondary" onClick={() => setShowImportForm(true)}>Import Secret</Button>
+                          <Button variant="secondary" size="sm" className="w-full sm:w-auto" onClick={() => setShowImportForm(true)}>Import Secret</Button>
                         ) : (
-                          <div className="flex items-start gap-2">
+                          <div className="flex flex-col gap-2">
                             <textarea
-                              className="border border-border rounded p-2 w-64 text-sm"
+                              className="border border-border rounded p-2 w-full text-sm min-h-[80px]"
                               placeholder="Paste Base64 private key here"
                               value={secretInput}
                               onChange={(e) => { setSecretInput(e.target.value); setImportError(null); }}
                             />
-                            <div className="flex flex-col gap-2">
-                              <Button onClick={async () => {
+                            <div className="flex gap-2">
+                              <Button size="sm" onClick={async () => {
                                 try {
                                   const val = secretInput.trim();
                                   if (!val) { setImportError('Please paste a Base64 private key'); return; }
@@ -237,12 +241,12 @@ const Profile = () => {
                                   setImportError('Failed to import key');
                                 }
                               }}>Save</Button>
-                              <Button variant="ghost" onClick={() => { setShowImportForm(false); setSecretInput(''); setImportError(null); }}>Cancel</Button>
+                              <Button variant="ghost" size="sm" onClick={() => { setShowImportForm(false); setSecretInput(''); setImportError(null); }}>Cancel</Button>
                             </div>
                           </div>
                         )}
                         {importError && <div className="text-xs text-destructive mt-1">{importError}</div>}
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -253,18 +257,18 @@ const Profile = () => {
           {/* Roles */}
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
                 <Shield className="w-5 h-5 text-primary" />
                 Your Roles
               </CardTitle>
-              <CardDescription>Your current access level and permissions</CardDescription>
+              <CardDescription className="text-sm">Your current access level and permissions</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
                 {roles.map((role) => (
                   <span
                     key={role}
-                    className={`px-3 py-1 rounded-full text-sm font-medium ${
+                    className={`px-2 sm:px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
                       role === 'admin'
                         ? 'bg-warning/20 text-warning border border-warning/50'
                         : role === 'moderator'
@@ -282,25 +286,25 @@ const Profile = () => {
           {/* Message Stats */}
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
                 <MessageSquare className="w-5 h-5 text-accent" />
                 Message Statistics
               </CardTitle>
-              <CardDescription>Your messaging activity overview</CardDescription>
+              <CardDescription className="text-sm">Your messaging activity overview</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="grid md:grid-cols-2 gap-4">
-                <div className="p-4 border border-border rounded-lg">
-                  <div className="text-3xl font-bold text-primary mb-1">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                <div className="p-3 sm:p-4 border border-border rounded-lg">
+                  <div className="text-2xl sm:text-3xl font-bold text-primary mb-1">
                     {messageStats.total}
                   </div>
-                  <div className="text-sm text-muted-foreground">Total Messages</div>
+                  <div className="text-xs sm:text-sm text-muted-foreground">Total Messages</div>
                 </div>
-                <div className="p-4 border border-border rounded-lg">
-                  <div className="text-3xl font-bold text-destructive mb-1">
+                <div className="p-3 sm:p-4 border border-border rounded-lg">
+                  <div className="text-2xl sm:text-3xl font-bold text-destructive mb-1">
                     {messageStats.flagged}
                   </div>
-                  <div className="text-sm text-muted-foreground">Flagged Messages</div>
+                  <div className="text-xs sm:text-sm text-muted-foreground">Flagged Messages</div>
                 </div>
               </div>
             </CardContent>
@@ -309,8 +313,8 @@ const Profile = () => {
           {/* Account Actions */}
           <Card>
             <CardHeader>
-              <CardTitle>Account Actions</CardTitle>
-              <CardDescription>Manage your account settings</CardDescription>
+              <CardTitle className="text-lg sm:text-xl">Account Actions</CardTitle>
+              <CardDescription className="text-sm">Manage your account settings</CardDescription>
             </CardHeader>
             <CardContent>
               <Button variant="destructive" onClick={handleSignOut}>

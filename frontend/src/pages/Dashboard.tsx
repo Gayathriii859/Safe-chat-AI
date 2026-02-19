@@ -121,51 +121,51 @@ const Dashboard = () => {
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto p-6 space-y-6">
+      <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-4 sm:space-y-6">
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <Card className="p-6">
-            <div className="flex items-center gap-3">
-              <MessageSquare className="w-8 h-8 text-primary" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+          <Card className="p-3 sm:p-3 sm:p-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3">
+              <MessageSquare className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
               <div>
-                <p className="text-sm text-muted-foreground">Total Messages</p>
-                <p className="text-2xl font-bold">{stats.total}</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">Total Messages</p>
+                <p className="text-xl sm:text-2xl font-bold">{stats.total}</p>
               </div>
             </div>
           </Card>
-          <Card className="p-6">
-            <div className="flex items-center gap-3">
-              <AlertTriangle className="w-8 h-8 text-warning" />
+          <Card className="p-3 sm:p-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3">
+              <AlertTriangle className="w-6 h-6 sm:w-8 sm:h-8 text-warning" />
               <div>
-                <p className="text-sm text-muted-foreground">Flagged</p>
-                <p className="text-2xl font-bold">{stats.flagged}</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">Flagged</p>
+                <p className="text-xl sm:text-2xl font-bold">{stats.flagged}</p>
               </div>
             </div>
           </Card>
-          <Card className="p-6">
-            <div className="flex items-center gap-3">
-              <Shield className="w-8 h-8 text-destructive" />
+          <Card className="p-3 sm:p-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3">
+              <Shield className="w-6 h-6 sm:w-8 sm:h-8 text-destructive" />
               <div>
-                <p className="text-sm text-muted-foreground">High Risk</p>
-                <p className="text-2xl font-bold">{stats.high}</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">High Risk</p>
+                <p className="text-xl sm:text-2xl font-bold">{stats.high}</p>
               </div>
             </div>
           </Card>
-          <Card className="p-6">
-            <div className="flex items-center gap-3">
-              <TrendingUp className="w-8 h-8 text-accent" />
+          <Card className="p-3 sm:p-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3">
+              <TrendingUp className="w-6 h-6 sm:w-8 sm:h-8 text-accent" />
               <div>
-                <p className="text-sm text-muted-foreground">Medium Risk</p>
-                <p className="text-2xl font-bold">{stats.medium}</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">Medium Risk</p>
+                <p className="text-xl sm:text-2xl font-bold">{stats.medium}</p>
               </div>
             </div>
           </Card>
         </div>
 
         {/* Messages List */}
-        <Card className="p-6">
+        <Card className="p-3 sm:p-6">
           <Tabs defaultValue="all" onValueChange={setFilter}>
-            <TabsList>
+            <TabsList className="flex-wrap">
               <TabsTrigger value="all">All</TabsTrigger>
               <TabsTrigger value="flagged">Flagged</TabsTrigger>
               <TabsTrigger value="high">High Risk</TabsTrigger>
@@ -174,14 +174,14 @@ const Dashboard = () => {
             </TabsList>
 
             <TabsContent value={filter} className="mt-4">
-              <ScrollArea className="h-[600px]">
-                <div className="space-y-4">
+              <ScrollArea className="h-[400px] sm:h-[600px]">
+                <div className="space-y-3 sm:space-y-4">
                   {filteredMessages.map((message) => (
-                    <Card key={message.id} className="p-4">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-2">
-                            <span className="font-semibold">{message.profiles.username}</span>
+                    <Card key={message.id} className="p-3 sm:p-4">
+                      <div className="flex items-start justify-between gap-2 sm:gap-4">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            <span className="font-semibold text-sm sm:text-base truncate">{message.profiles.username}</span>
                             <Badge className={getSeverityColor(message.severity)}>
                               {message.severity}
                             </Badge>
@@ -189,8 +189,8 @@ const Dashboard = () => {
                               <Badge variant="destructive">{message.abuse_type}</Badge>
                             )}
                           </div>
-                          <p className="text-sm mb-2">{message.content}</p>
-                          <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                          <p className="text-xs sm:text-sm mb-2 break-words">{message.content}</p>
+                          <div className="flex items-center gap-2 sm:gap-4 text-xs text-muted-foreground flex-wrap">
                             <span>Toxicity: {Math.round(message.abuse_score * 100)}%</span>
                             <span>{new Date(message.created_at).toLocaleString()}</span>
                           </div>

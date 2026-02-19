@@ -154,39 +154,39 @@ const AdminPanel = () => {
         </div>
       </header>
 
-      <div className="container mx-auto px-4 py-8 space-y-8">
+      <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-8 space-y-4 sm:space-y-8">
         {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-medium">Total Users</CardTitle>
+            <CardHeader className="pb-2 sm:pb-3">
+              <CardTitle className="text-xs sm:text-sm font-medium">Total Users</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-primary">{stats.totalUsers}</div>
+              <div className="text-2xl sm:text-3xl font-bold text-primary">{stats.totalUsers}</div>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-medium">Moderators</CardTitle>
+            <CardHeader className="pb-2 sm:pb-3">
+              <CardTitle className="text-xs sm:text-sm font-medium">Moderators</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-accent">{stats.totalModerators}</div>
+              <div className="text-2xl sm:text-3xl font-bold text-accent">{stats.totalModerators}</div>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-medium">Admins</CardTitle>
+            <CardHeader className="pb-2 sm:pb-3">
+              <CardTitle className="text-xs sm:text-sm font-medium">Admins</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-warning">{stats.totalAdmins}</div>
+              <div className="text-2xl sm:text-3xl font-bold text-warning">{stats.totalAdmins}</div>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-medium">Total Messages</CardTitle>
+            <CardHeader className="pb-2 sm:pb-3">
+              <CardTitle className="text-xs sm:text-sm font-medium">Total Messages</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-success">{stats.totalMessages}</div>
+              <div className="text-2xl sm:text-3xl font-bold text-success">{stats.totalMessages}</div>
             </CardContent>
           </Card>
         </div>
@@ -194,29 +194,29 @@ const AdminPanel = () => {
         {/* User Management */}
         <Card>
           <CardHeader>
-            <CardTitle>User Management</CardTitle>
-            <CardDescription>Manage user roles and permissions</CardDescription>
+            <CardTitle className="text-lg sm:text-xl">User Management</CardTitle>
+            <CardDescription className="text-sm">Manage user roles and permissions</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
+            <div className="space-y-3 sm:space-y-4">
               {users.map((userItem) => (
                 <div
                   key={userItem.id}
-                  className="flex items-center justify-between p-4 border border-border rounded-lg hover:border-primary/50 transition-all"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3 sm:p-4 border border-border rounded-lg hover:border-primary/50 transition-all"
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center">
-                      <UserCog className="w-5 h-5 text-primary" />
+                  <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                    <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center flex-shrink-0">
+                      <UserCog className="w-4 h-4 sm:w-5 sm:h-5 text-primary" />
                     </div>
-                    <div>
-                      <div className="font-semibold">{userItem.username}</div>
-                      <div className="text-sm text-muted-foreground">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm sm:text-base truncate">{userItem.username}</div>
+                      <div className="text-xs sm:text-sm text-muted-foreground">
                         Joined: {userItem.created_at ? new Date(userItem.created_at).toLocaleDateString() : 'Unknown'}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <div className="flex gap-2">
+                  <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 flex-wrap sm:flex-nowrap">
+                    <div className="flex gap-2 flex-wrap">
                       {userItem.roles.map((role) => (
                         <span
                           key={role}
@@ -237,7 +237,7 @@ const AdminPanel = () => {
                       onValueChange={(value) => handleRoleChange(userItem.id, value)}
                       disabled={userItem.id === user?.id}
                     >
-                      <SelectTrigger className="w-32">
+                      <SelectTrigger className="w-28 sm:w-32 text-xs sm:text-sm">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
