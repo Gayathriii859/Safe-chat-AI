@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 
 // This Auth provider now talks to the new backend API (./backend) over /api/auth/*
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 interface AuthContextType {
   user: { id: string; email?: string } | null;
   session: { token?: string } | null;
@@ -30,7 +32,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           return;
         }
 
-        const res = await fetch('/api/auth/session', { headers: { Authorization: `Bearer ${token}` } });
+        const res = await fetch(`${BACKEND_URL}/api/auth/session`, { headers: { Authorization: `Bearer ${token}` } });
         const data = await res.json();
         if (data?.user) {
           setUser(data.user);
@@ -49,7 +51,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const res = await fetch('/api/auth/signin', {
+      const res = await fetch(`${BACKEND_URL}/api/auth/signin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -69,7 +71,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signUp = async (email: string, password: string, username: string) => {
     try {
-      const res = await fetch('/api/auth/signup', {
+      const res = await fetch(`${BACKEND_URL}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, username }),

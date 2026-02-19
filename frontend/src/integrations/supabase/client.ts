@@ -4,17 +4,19 @@
 // This shim maps a small subset of the Supabase client API to backend endpoints
 // so older imports won't crash while the migration completes.
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 type AnyObj = Record<string, any>;
 
 const buildFrom = (table: string) => ({
   select: async (_q?: string) => {
-    const res = await fetch(`/api/${table}${_q && _q.includes('user_id') ? `?${_q}` : ''}`);
+    const res = await fetch(`${BACKEND_URL}/api/${table}${_q && _q.includes('user_id') ? `?${_q}` : ''}`);
     const json = await res.json();
     return { data: json.data, error: null } as AnyObj;
   },
     insert: async (payload: AnyObj) => {
     const token = await window.storage.getItem('token');
-    const res = await fetch(`/api/${table}`, {
+    const res = await fetch(`${BACKEND_URL}/api/${table}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(payload),
@@ -26,7 +28,7 @@ const buildFrom = (table: string) => ({
     // naive: maps to PUT on profiles
     if (table === 'profiles') {
       const token = await window.storage.getItem('token');
-      const res = await fetch(`/api/profiles/${payload.id}`, {
+      const res = await fetch(`${BACKEND_URL}/api/profiles/${payload.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(payload),
@@ -49,14 +51,14 @@ export const supabase = {
   removeChannel: (_c: any) => {},
   auth: {
     signInWithPassword: async ({ email, password }: AnyObj) => {
-      const res = await fetch('/api/auth/signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+      const res = await fetch(`${BACKEND_URL}/api/auth/signin`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
       const json = await res.json();
       if (json.token) await window.storage.setItem('token', json.token);
       return { data: json, error: json.error || null };
     },
     signUp: async ({ email, password, options }: AnyObj) => {
       const username = options?.data?.username || email.split('@')[0];
-      const res = await fetch('/api/auth/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, username }) });
+      const res = await fetch(`${BACKEND_URL}/api/auth/signup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, username }) });
       const json = await res.json();
       if (json.token) await window.storage.setItem('token', json.token);
       return { data: json, error: json.error || null };
@@ -68,7 +70,7 @@ export const supabase = {
     getSession: async () => {
       const token = await window.storage.getItem('token');
       if (!token) return { data: { session: null } };
-      const res = await fetch('/api/auth/session', { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch(`${BACKEND_URL}/api/auth/session`, { headers: { Authorization: `Bearer ${token}` } });
       const json = await res.json();
       return { data: { session: json.user || null } };
     },

@@ -3,6 +3,8 @@ import { Card } from './ui/card';
 import { Progress } from './ui/progress';
 import { AlertTriangle, CheckCircle, AlertOctagon, AlertCircle } from 'lucide-react';
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 interface MessageAnalysisProps {
   analysis: {
     isAbusive: boolean;
@@ -148,7 +150,7 @@ const MessageAnalysis = ({ analysis, messageId, content }: MessageAnalysisProps)
                 const note = window.prompt('Tell us what was wrong with the analysis (short):');
                 if (!note) return;
                 const token = await window.storage.getItem('token');
-                await fetch('/api/annotations', {
+                await fetch(`${BACKEND_URL}/api/annotations`, {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',

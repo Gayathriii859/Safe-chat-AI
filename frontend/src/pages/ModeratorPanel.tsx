@@ -2,6 +2,8 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 // using backend APIs
 import { useAuth } from '../hooks/useAuth';
+
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
@@ -44,9 +46,9 @@ const ModeratorPanel = () => {
     }
     try {
   const token = await window.storage.getItem('token');
-  const res = await fetch(`/api/admin/has_role?_user_id=${user.id}&_role=moderator`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+  const res = await fetch(`${BACKEND_URL}/api/admin/has_role?_user_id=${user.id}&_role=moderator`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
   const json = await res.json();
-  const res2 = await fetch(`/api/admin/has_role?_user_id=${user.id}&_role=admin`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+  const res2 = await fetch(`${BACKEND_URL}/api/admin/has_role?_user_id=${user.id}&_role=admin`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
       const json2 = await res2.json();
       if (json.has || json2.has) {
         setIsModerator(true);
@@ -70,7 +72,7 @@ const ModeratorPanel = () => {
   const fetchFlaggedMessages = async () => {
     try {
   const token = await window.storage.getItem('token');
-  const res = await fetch('/api/messages/flagged', { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+  const res = await fetch(`${BACKEND_URL}/api/messages/flagged`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
       const json = await res.json();
       setMessages(json.data || []);
     } catch (err) {
@@ -94,7 +96,7 @@ const ModeratorPanel = () => {
 
     try {
       const token = await window.storage.getItem('token');
-      const res = await fetch('/api/moderation_actions', {
+      const res = await fetch(`${BACKEND_URL}/api/moderation_actions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

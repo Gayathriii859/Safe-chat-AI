@@ -6,6 +6,8 @@ import { ScrollArea } from '../components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 // Use backend API instead of Supabase
 import { AlertTriangle, Shield, MessageSquare, TrendingUp, Home, User } from 'lucide-react';
+
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/use-toast';
 import { useNavigate, Link } from 'react-router-dom';
@@ -54,7 +56,7 @@ const Dashboard = () => {
   const fetchStats = async () => {
     try {
       const token = await window.storage.getItem('token');
-      const res = await fetch('/api/messages', { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+      const res = await fetch(`${BACKEND_URL}/api/messages`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
       const json = (await res.json()) as { data?: Message[] };
       const data = json.data || [];
       const total = data.length;

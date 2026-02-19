@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 // using backend APIs
 import { useAuth } from '../hooks/useAuth';
+
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
@@ -41,7 +43,7 @@ const AdminPanel = () => {
     try {
   const token = await window.storage.getItem('token');
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`/api/admin/has_role?_user_id=${user.id}&_role=admin`, { headers });
+      const res = await fetch(`${BACKEND_URL}/api/admin/has_role?_user_id=${user.id}&_role=admin`, { headers });
       const json = await res.json();
       if (json.has) {
         setIsAdmin(true);
@@ -66,13 +68,13 @@ const AdminPanel = () => {
     try {
   const token = await window.storage.getItem('token');
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-      const profilesRes = await fetch('/api/messages', { headers });
+      const profilesRes = await fetch(`${BACKEND_URL}/api/messages`, { headers });
       const profilesJson = (await profilesRes.json()) as { data?: Array<{ severity?: string }> };
       const data = profilesJson.data || [];
       // For simple stats use messages endpoint and profiles endpoint
       // user_roles endpoint may not exist globally; fallback to scanning profiles
-      const rolesRes = await fetch('/api/user_roles', { headers }).catch(() => null);
-      const profilesAll = await (await fetch('/api/profiles', { headers })).json().catch(() => ({ data: [] }));
+      const rolesRes = await fetch(`${BACKEND_URL}/api/user_roles`, { headers }).catch(() => null);
+      const profilesAll = await (await fetch(`${BACKEND_URL}/api/profiles`, { headers })).json().catch(() => ({ data: [] }));
       const totalUsers = (profilesAll.data || []).length;
       const messagesCount = data.length;
       setStats({ totalUsers, totalModerators: 0, totalAdmins: 0, totalMessages: messagesCount });
@@ -85,7 +87,7 @@ const AdminPanel = () => {
     try {
   const token = await window.storage.getItem('token');
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch('/api/profiles', { headers });
+      const res = await fetch(`${BACKEND_URL}/api/profiles`, { headers });
       const json = await res.json();
       const profiles = (json.data || []) as Array<{ user_id: string; username: string; created_at?: string; roles?: string[] }>;
       const usersWithRoles = profiles.map((profile) => ({
@@ -105,7 +107,7 @@ const AdminPanel = () => {
     try {
       // naive approach: update profile roles
       const token = await window.storage.getItem('token');
-      await fetch(`/api/profiles/${userId}`, {
+      await fetch(`${BACKEND_URL}/api/profiles/${userId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({ roles: newRole === 'user' ? ['user'] : [newRole] }),

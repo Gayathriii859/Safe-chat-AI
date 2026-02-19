@@ -68,10 +68,12 @@ const initModels = async () => {
   }
 };
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 export const analyzeMessage = async (text: string) => {
   // Prefer server-side analysis if available (centralized model or HF proxy)
   try {
-    const res = await fetch('/api/analyze', {
+    const res = await fetch(`${BACKEND_URL}/api/analyze`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
