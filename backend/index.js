@@ -25,9 +25,8 @@ const allowedOrigins = [
   'http://localhost:8080',
   'http://localhost:5173',
   'http://localhost:3000',
+  'https://safe-chat-ai.netlify.app',
   process.env.FRONTEND_URL,
-  // Add your Netlify URL here after deployment
-  // Example: 'https://your-app.netlify.app'
 ].filter(Boolean);
 
 app.use(cors({

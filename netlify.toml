@@ -11,6 +11,10 @@
 [build.environment]
   NODE_VERSION = "18"
   NPM_VERSION = "9"
+  VITE_BACKEND_URL = "https://safe-chat-ai.onrender.com"
+  VITE_SUPABASE_URL = "https://btldyzppvjhvtzadxugw.supabase.co"
+  VITE_SUPABASE_PROJECT_ID = "btldyzppvjhvtzadxugw"
+  VITE_SUPABASE_PUBLISHABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ0bGR5enBwdmpodnR6YWR4dWd3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjEzMzk1NDgsImV4cCI6MjA3NjkxNTU0OH0.p_kVxTNy-rCGk1r4BKbQ-uolSbdPi969ff6QOGWXvPA"
 
 # Headers for security and CORS
 [[headers]]
