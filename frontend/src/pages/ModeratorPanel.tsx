@@ -148,20 +148,20 @@ const ModeratorPanel = () => {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="container mx-auto px-4 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Shield className="w-8 h-8 text-primary" />
-            <h1 className="text-2xl font-bold">Moderator Panel</h1>
+            <Shield className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
+            <h1 className="text-xl sm:text-2xl font-bold">Moderator Panel</h1>
           </div>
-          <Button variant="outline" onClick={() => navigate('/')}>
-            <Home className="w-4 h-4 mr-2" />
-            Home
+          <Button variant="outline" size="sm" onClick={() => navigate('/')}>
+            <Home className="w-4 h-4 sm:mr-2" />
+            <span className="hidden sm:inline">Home</span>
           </Button>
         </div>
       </header>
 
       <div className="container mx-auto px-4 py-8">
-        <div className="grid lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Flagged Messages List */}
           <Card>
             <CardHeader>

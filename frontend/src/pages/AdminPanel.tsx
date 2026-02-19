@@ -142,21 +142,21 @@ const AdminPanel = () => {
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b border-border">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="container mx-auto px-4 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Crown className="w-8 h-8 text-warning" />
-            <h1 className="text-2xl font-bold">Admin Panel</h1>
+            <Crown className="w-6 h-6 sm:w-8 sm:h-8 text-warning" />
+            <h1 className="text-xl sm:text-2xl font-bold">Admin Panel</h1>
           </div>
-          <Button variant="outline" onClick={() => navigate('/')}>
-            <Home className="w-4 h-4 mr-2" />
-            Home
+          <Button variant="outline" size="sm" onClick={() => navigate('/')}>
+            <Home className="w-4 h-4 sm:mr-2" />
+            <span className="hidden sm:inline">Home</span>
           </Button>
         </div>
       </header>
 
       <div className="container mx-auto px-4 py-8 space-y-8">
         {/* Stats */}
-        <div className="grid md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-sm font-medium">Total Users</CardTitle>

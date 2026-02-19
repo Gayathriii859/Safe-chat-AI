@@ -13,25 +13,25 @@ const Landing = () => {
       <header className="border-b border-border">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Shield className="w-8 h-8 text-primary" />
-            <h1 className="text-2xl font-bold">Safe Chat AI</h1>
+            <Shield className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
+            <h1 className="text-lg sm:text-2xl font-bold">Safe Chat AI</h1>
           </div>
-          <nav className="flex items-center gap-4">
+          <nav className="flex items-center gap-2 sm:gap-4">
             {user ? (
               <>
                 <Link to="/chat">
-                  <Button variant="ghost">Chat</Button>
+                  <Button variant="ghost" size="sm">Chat</Button>
                 </Link>
                 <Link to="/dashboard">
-                  <Button variant="ghost">Dashboard</Button>
+                  <Button variant="ghost" size="sm" className="hidden sm:inline-flex">Dashboard</Button>
                 </Link>
                 <Link to="/profile">
-                  <Button variant="ghost">Profile</Button>
+                  <Button variant="ghost" size="sm" className="hidden sm:inline-flex">Profile</Button>
                 </Link>
               </>
             ) : (
               <Link to="/auth">
-                <Button>Sign In</Button>
+                <Button size="sm">Sign In</Button>
               </Link>
             )}
           </nav>
@@ -39,16 +39,16 @@ const Landing = () => {
       </header>
 
       {/* Hero Section */}
-      <section className="container mx-auto px-4 py-20 text-center">
-        <div className="max-w-3xl mx-auto space-y-6 animate-slide-up">
-          <h2 className="text-5xl font-bold bg-gradient-primary bg-clip-text text-transparent">
+      <section className="container mx-auto px-4 py-12 sm:py-20 text-center">
+        <div className="max-w-3xl mx-auto space-y-4 sm:space-y-6 animate-slide-up">
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold bg-gradient-primary bg-clip-text text-transparent">
             AI-Powered Message Moderation
           </h2>
-          <p className="text-xl text-muted-foreground">
+          <p className="text-base sm:text-xl text-muted-foreground px-4">
             Advanced machine learning technology to detect toxicity, analyze emotions, 
             and maintain healthy online communities in real-time.
           </p>
-          <div className="flex gap-4 justify-center pt-4">
+          <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center pt-4">
             {user ? (
               <Link to="/chat">
                 <Button size="lg" className="shadow-glow">
@@ -74,9 +74,9 @@ const Landing = () => {
       </section>
 
       {/* Features Section */}
-      <section className="container mx-auto px-4 py-16">
-        <h3 className="text-3xl font-bold text-center mb-12">Powerful Features</h3>
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <section className="container mx-auto px-4 py-12 sm:py-16">
+        <h3 className="text-2xl sm:text-3xl font-bold text-center mb-8 sm:mb-12">Powerful Features</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <Card className="border-primary/20 hover:border-primary/40 transition-all hover:shadow-glow">
             <CardHeader>
               <MessageSquare className="w-12 h-12 text-primary mb-2" />

@@ -55,14 +55,14 @@ const Auth = () => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md p-8 space-y-6">
+      <Card className="w-full max-w-md p-4 sm:p-8 space-y-4 sm:space-y-6">
         <div className="text-center space-y-2">
           <div className="flex justify-center">
             <div className="p-3 rounded-lg bg-gradient-primary shadow-glow">
               <Shield className="w-8 h-8 text-primary-foreground" />
             </div>
           </div>
-          <h1 className="text-3xl font-bold">Safe Chat AI</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold">Safe Chat AI</h1>
           <p className="text-muted-foreground">
             {isLogin ? 'Sign in to your account' : 'Create a new account'}
           </p>

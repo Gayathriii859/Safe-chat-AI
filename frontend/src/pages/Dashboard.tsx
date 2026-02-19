@@ -88,33 +88,33 @@ const Dashboard = () => {
     <div className="min-h-screen bg-background">
       {/* Header */}
       <div className="border-b border-border bg-card p-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="p-2 rounded-lg bg-gradient-primary shadow-glow">
-              <Shield className="w-6 h-6 text-primary-foreground" />
+              <Shield className="w-5 h-5 sm:w-6 sm:h-6 text-primary-foreground" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold">Moderation Dashboard</h1>
-              <p className="text-sm text-muted-foreground">Monitor and manage content</p>
+              <h1 className="text-xl sm:text-2xl font-bold">Moderation Dashboard</h1>
+              <p className="text-xs sm:text-sm text-muted-foreground">Monitor and manage content</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4 flex-wrap">
             <Link to="/">
-              <Button variant="outline">
-                <Home className="w-4 h-4 mr-2" />
-                Home
+              <Button variant="outline" size="sm">
+                <Home className="w-4 h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Home</span>
               </Button>
             </Link>
             <Link to="/chat">
-              <Button variant="outline">
-                <MessageSquare className="w-4 h-4 mr-2" />
-                Chat
+              <Button variant="outline" size="sm">
+                <MessageSquare className="w-4 h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Chat</span>
               </Button>
             </Link>
             <Link to="/profile">
-              <Button variant="outline">
-                <User className="w-4 h-4 mr-2" />
-                Profile
+              <Button variant="outline" size="sm">
+                <User className="w-4 h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Profile</span>
               </Button>
             </Link>
           </div>

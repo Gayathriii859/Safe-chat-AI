@@ -907,13 +907,13 @@ socketRef.current.on('pong', (data: any) => {
         {/* Header */}
         <div className="border-b border-border bg-card p-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3">
               <div className="p-2 rounded-lg bg-gradient-primary shadow-glow">
-                <Shield className="w-6 h-6 text-primary-foreground" />
+                <Shield className="w-5 h-5 sm:w-6 sm:h-6 text-primary-foreground" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-foreground">Safe Chat AI</h1>
-                <p className="text-sm text-muted-foreground">
+                <h1 className="text-lg sm:text-2xl font-bold text-foreground">Safe Chat AI</h1>
+                <p className="text-xs sm:text-sm text-muted-foreground hidden sm:block">
                   {isModelLoaded ? 'Real-time content moderation active' : 'Loading models...'}
                 </p>
 
@@ -923,10 +923,10 @@ socketRef.current.on('pong', (data: any) => {
                     placeholder="Search users by username..."
                     value={searchQuery}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-                    className="w-64"
+                    className="w-full sm:w-64"
                   />
                   {(searchResults.length > 0 || (searchQuery && !isSearching)) && (
-                    <div className="absolute z-50 mt-1 w-64 bg-card border border-border rounded shadow-lg max-h-64 overflow-auto">
+                    <div className="absolute z-50 mt-1 w-full sm:w-64 bg-card border border-border rounded shadow-lg max-h-64 overflow-auto">
                       {searchResults.length > 0 ? (
                         searchResults.map((p) => (
                           <div
@@ -979,7 +979,7 @@ socketRef.current.on('pong', (data: any) => {
 
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar - Conversations List */}
-          <div className="w-1/3 border-r border-border overflow-y-auto">
+          <div className="w-full sm:w-1/3 md:w-1/4 lg:w-1/3 border-r border-border overflow-y-auto">
             <div className="p-2">
               {conversations.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground">
@@ -1050,7 +1050,7 @@ socketRef.current.on('pong', (data: any) => {
           </div>
 
           {/* Chat Area */}
-          <div className="flex-1 flex flex-col">
+          <div className="hidden sm:flex flex-1 flex-col">
             <div className="flex items-center justify-between px-4 pt-3">
               <div className="text-sm text-muted-foreground">
                 {selectedConversationId || conversationId ? (
