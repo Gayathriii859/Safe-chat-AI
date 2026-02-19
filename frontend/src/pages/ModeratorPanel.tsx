@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import { useToast } from '../hooks/use-toast';
-import { Shield, AlertTriangle, Ban, Clock, Home } from 'lucide-react';
+import { Shield, AlertTriangle, Ban, Clock, Home, Loader2, RefreshCcw } from 'lucide-react';
 
 interface Message {
   id: string;
@@ -31,6 +31,8 @@ const ModeratorPanel = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isModerator, setIsModerator] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [fetchingMessages, setFetchingMessages] = useState(false);
+  const [actionSubmitting, setActionSubmitting] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [actionType, setActionType] = useState<string>('');
   const [reason, setReason] = useState('');
@@ -70,13 +72,28 @@ const ModeratorPanel = () => {
   };
 
   const fetchFlaggedMessages = async () => {
+    setFetchingMessages(true);
     try {
-  const token = await window.storage.getItem('token');
-  const res = await fetch(`${BACKEND_URL}/api/messages/flagged`, { headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+      const token = await window.storage.getItem('token');
+      const res = await fetch(`${BACKEND_URL}/api/messages/flagged`, { 
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined 
+      });
+      
+      if (!res.ok) {
+        throw new Error('Failed to fetch flagged messages');
+      }
+      
       const json = await res.json();
       setMessages(json.data || []);
     } catch (err) {
       console.error('Error fetching messages:', err);
+      toast({
+        title: 'Error',
+        description: 'Failed to load flagged messages',
+        variant: 'destructive',
+      });
+    } finally {
+      setFetchingMessages(false);
     }
   };
 
@@ -94,6 +111,7 @@ const ModeratorPanel = () => {
       ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
       : null;
 
+    setActionSubmitting(true);
     try {
       const token = await window.storage.getItem('token');
       const res = await fetch(`${BACKEND_URL}/api/moderation_actions`, {
@@ -111,26 +129,33 @@ const ModeratorPanel = () => {
           expires_at: expiresAt,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed');
-    } catch (error) {
+      
+      if (!res.ok) {
+        const json = await res.json();
+        throw new Error(json.error || 'Failed to record action');
+      }
+
+      toast({
+        title: 'Action Recorded',
+        description: `Moderation action "${actionType}" has been applied successfully.`,
+      });
+
+      // Reset form
+      setSelectedMessage(null);
+      setActionType('');
+      setReason('');
+      
+      // Refresh the list
+      await fetchFlaggedMessages();
+    } catch (error: any) {
       toast({
         title: 'Error',
-        description: 'Failed to record moderation action.',
+        description: error.message || 'Failed to record moderation action.',
         variant: 'destructive',
       });
-      return;
+    } finally {
+      setActionSubmitting(false);
     }
-
-    toast({
-      title: 'Action Recorded',
-      description: `Moderation action "${actionType}" has been applied.`,
-    });
-
-    setSelectedMessage(null);
-    setActionType('');
-    setReason('');
-    fetchFlaggedMessages();
   };
 
   if (loading) {
@@ -153,10 +178,25 @@ const ModeratorPanel = () => {
             <Shield className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
             <h1 className="text-xl sm:text-2xl font-bold">Moderator Panel</h1>
           </div>
-          <Button variant="outline" size="sm" onClick={() => navigate('/')}>
-            <Home className="w-4 h-4 sm:mr-2" />
-            <span className="hidden sm:inline">Home</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button 
+              variant="outline" 
+              size="sm" 
+              onClick={fetchFlaggedMessages}
+              disabled={fetchingMessages}
+            >
+              {fetchingMessages ? (
+                <Loader2 className="w-4 h-4 animate-spin sm:mr-2" />
+              ) : (
+                <RefreshCcw className="w-4 h-4 sm:mr-2" />
+              )}
+              <span className="hidden sm:inline">Refresh</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate('/')}>
+              <Home className="w-4 h-4 sm:mr-2" />
+              <span className="hidden sm:inline">Home</span>
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -166,49 +206,65 @@ const ModeratorPanel = () => {
           <Card>
             <CardHeader>
               <CardTitle className="text-lg sm:text-xl">Flagged Messages</CardTitle>
-              <CardDescription className="text-sm">Messages detected as potentially abusive</CardDescription>
+              <CardDescription className="text-sm">
+                Messages detected as potentially abusive
+                {messages.length > 0 && (
+                  <span className="ml-2 font-semibold text-primary">({messages.length} flagged)</span>
+                )}
+              </CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="space-y-3 sm:space-y-4 max-h-[400px] sm:max-h-[600px] overflow-y-auto">
-                {messages.length === 0 ? (
-                  <div className="text-center text-muted-foreground py-8">
-                    No flagged messages at this time
+              {fetchingMessages && messages.length === 0 ? (
+                <div className="flex items-center justify-center py-12">
+                  <div className="text-center">
+                    <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-primary" />
+                    <p className="text-muted-foreground">Loading flagged messages...</p>
                   </div>
-                ) : (
-                  messages.map((message) => (
-                    <div
-                      key={message.id}
-                      className={`p-3 sm:p-4 border rounded-lg cursor-pointer transition-all ${
-                        selectedMessage?.id === message.id
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:border-primary/50'
-                      }`}
-                      onClick={() => setSelectedMessage(message)}
-                    >
-                      <div className="flex items-start justify-between mb-2 gap-2">
-                        <span className="font-semibold text-sm sm:text-base truncate">{message.profiles?.username}</span>
-                        <span
-                          className={`px-2 py-1 rounded text-xs flex-shrink-0 ${
-                            message.severity === 'high'
-                              ? 'bg-destructive/20 text-destructive'
-                              : message.severity === 'medium'
-                              ? 'bg-warning/20 text-warning'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {message.severity}
-                        </span>
-                      </div>
-                      <p className="text-xs sm:text-sm mb-2 break-words">{message.content}</p>
-                      <div className="flex gap-2 text-xs text-muted-foreground flex-wrap">
-                        <span>{message.abuse_type}</span>
-                        <span>•</span>
-                        <span>Score: {(message.abuse_score * 100).toFixed(0)}%</span>
-                      </div>
+                </div>
+              ) : (
+                <div className="space-y-3 sm:space-y-4 max-h-[400px] sm:max-h-[600px] overflow-y-auto">
+                  {messages.length === 0 ? (
+                    <div className="text-center text-muted-foreground py-8">
+                      No flagged messages at this time
                     </div>
-                  ))
-                )}
-              </div>
+                  ) : (
+                    messages.map((message) => (
+                      <div
+                        key={message.id}
+                        className={`p-3 sm:p-4 border rounded-lg cursor-pointer transition-all ${
+                          selectedMessage?.id === message.id
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border hover:border-primary/50'
+                        }`}
+                        onClick={() => setSelectedMessage(message)}
+                      >
+                        <div className="flex items-start justify-between mb-2 gap-2">
+                          <span className="font-semibold text-sm sm:text-base truncate">{message.profiles?.username}</span>
+                          <span
+                            className={`px-2 py-1 rounded text-xs flex-shrink-0 ${
+                              message.severity === 'high'
+                                ? 'bg-destructive/20 text-destructive'
+                                : message.severity === 'medium'
+                                ? 'bg-warning/20 text-warning'
+                                : 'bg-muted text-muted-foreground'
+                            }`}
+                          >
+                            {message.severity}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-sm mb-2 break-words">{message.content}</p>
+                        <div className="flex gap-2 text-xs text-muted-foreground flex-wrap">
+                          <span>{message.abuse_type}</span>
+                          <span>•</span>
+                          <span>Score: {(message.abuse_score * 100).toFixed(0)}%</span>
+                          <span>•</span>
+                          <span>{new Date(message.created_at).toLocaleString()}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -275,11 +331,18 @@ const ModeratorPanel = () => {
                   <div className="flex flex-col sm:flex-row gap-2">
                     <Button
                       onClick={handleModeratorAction}
-                      disabled={!actionType || !reason.trim()}
+                      disabled={!actionType || !reason.trim() || actionSubmitting}
                       className="flex-1"
                       size="sm"
                     >
-                      Apply Action
+                      {actionSubmitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                          Applying...
+                        </>
+                      ) : (
+                        'Apply Action'
+                      )}
                     </Button>
                     <Button
                       variant="outline"
@@ -289,6 +352,7 @@ const ModeratorPanel = () => {
                         setActionType('');
                         setReason('');
                       }}
+                      disabled={actionSubmitting}
                     >
                       Cancel
                     </Button>

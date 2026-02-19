@@ -880,6 +880,43 @@ app.get('/api/messages/flagged', async (req, res) => {
   res.json({ data: result });
 });
 
+// Dashboard endpoint - returns all messages for moderators/admins
+app.get('/api/messages/dashboard', authMiddleware, async (req, res) => {
+  try {
+    const docs = await Message.find({}).sort({ created_at: -1 }).limit(500).lean();
+    const userIds = [...new Set(docs.map(d => d.user_id))];
+    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
+    const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
+    const result = docs.map(d => ({ ...d, profiles: byId[d.user_id] || { username: 'Unknown' } }));
+    res.json({ data: result });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch messages' });
+  }
+});
+
+// Manual flag/unflag message endpoint
+app.patch('/api/messages/:id/flag', authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { is_abusive, severity, abuse_type, abuse_score } = req.body;
+    
+    const message = await Message.findOne({ id });
+    if (!message) {
+      return res.status(404).json({ error: 'Message not found' });
+    }
+    
+    message.is_abusive = is_abusive !== undefined ? is_abusive : message.is_abusive;
+    message.severity = severity || message.severity;
+    message.abuse_type = abuse_type || message.abuse_type;
+    message.abuse_score = abuse_score !== undefined ? abuse_score : message.abuse_score;
+    
+    await message.save();
+    res.json({ data: message });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update message flag' });
+  }
+});
+
 // Search users / profiles by username
 app.get('/api/profiles', async (req, res) => {
   const q = (req.query.search || '').toString().trim();
