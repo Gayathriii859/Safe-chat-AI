@@ -191,7 +191,7 @@ export default function ChatInterface(): JSX.Element {
           setMessages(cached.map((m) => decryptIncoming(m)));
         }
       } catch (e) {
-        console.debug('no cached messages', e);
+        // No cached messages available
       }
 
       const url = `${BACKEND_URL}/api/conversations/${cid}/messages`;
@@ -212,7 +212,7 @@ export default function ChatInterface(): JSX.Element {
         try {
           await window.storage.saveMessage(m);
         } catch (e) {
-          console.debug('save message error', e);
+          // Message save failed (non-critical)
         }
       }
 
@@ -452,7 +452,6 @@ export default function ChatInterface(): JSX.Element {
 
         // Connection events
         socketRef.current.on('connect', () => {
-          console.log('Socket connected');
           setIsConnected(true);
           setConnectionError(null);
           reconnectAttempts.current = 0;
@@ -465,11 +464,10 @@ export default function ChatInterface(): JSX.Element {
         });
 
         socketRef.current.on('connected', (data: any) => {
-          console.log('Connection confirmed:', data);
+          // Connection confirmed
         });
 
         socketRef.current.on('disconnect', (reason: string) => {
-          console.log('Socket disconnected:', reason);
           setIsConnected(false);
           
           if (reason === 'io server disconnect') {
@@ -504,8 +502,8 @@ export default function ChatInterface(): JSX.Element {
           }
         }, 30000);
 
-socketRef.current.on('pong', (data: any) => {
-          console.debug('Pong received:', data);
+        socketRef.current.on('pong', (data: any) => {
+          // Pong received
         });
 
         // Handle incoming messages
@@ -643,7 +641,6 @@ socketRef.current.on('pong', (data: any) => {
 
         // Handle presence updates
         socketRef.current.on('presence', (p: any) => {
-          console.log('Presence update:', p);
           setOnlineUsers((cur) => ({ ...cur, [p.user_id]: !!p.online }));
           
           // Show toast for important status changes
@@ -702,13 +699,11 @@ socketRef.current.on('pong', (data: any) => {
         });
 
         socketRef.current.on('connect', () => {
-          console.log('Socket connected');
           setIsConnected(true);
           setConnectionError(null);
         });
 
         socketRef.current.on('disconnect', () => {
-          console.log('Socket disconnected');
           setIsConnected(false);
         });
 
@@ -851,7 +846,7 @@ socketRef.current.on('pong', (data: any) => {
       try {
         await window.storage.saveMessage(localMsg);
       } catch (e) {
-        console.debug('save optimistic message failed', e);
+        // Failed to save optimistic message
       }
 
       // Send via socket or HTTP
@@ -1183,10 +1178,10 @@ socketRef.current.on('pong', (data: any) => {
                             },
                           });
                           if (!res.ok) {
-                            console.debug('Backend did not delete conversation messages:', res.statusText);
+                            // Backend delete failed (non-blocking)
                           }
                         } catch (err) {
-                          console.debug('Backend delete messages failed (non-blocking):', err);
+                          // Backend delete failed (non-blocking)
                         }
 
                         // Emit socket event so other connected clients can react (best-effort)
@@ -1194,7 +1189,7 @@ socketRef.current.on('pong', (data: any) => {
                           const s = socketRef.current;
                           if (s && s.connected) s.emit('clear_conversation', { conversation_id: cid });
                         } catch (err) {
-                          console.debug('Socket emit clear_conversation failed:', err);
+                          // Socket emit failed (non-blocking)
                         }
                       } catch (e) {
                         console.error('Failed to clear conversation', e);
