@@ -114,24 +114,37 @@ export const analyzeMessage = async (text: string) => {
 
     // Analyze toxicity with enhanced detection
     const toxicityScore = toxicityResult?.[0]?.score ?? 0;
-    const toxicLabel = toxicityResult?.[0]?.label;
-    
-    // Enhanced abuse detection considering multiple factors
+
+    // Blend ML score with rule-based signals for a richer, more accurate result
+    const ruleAnalysis = simpleTextAnalysis(text);
+    const ruleScore = ruleAnalysis.abuseScore;
+
+    // Weighted blend: ML model has priority, rule-based boosts borderline cases
     let adjustedToxicityScore = toxicityScore;
-    
+
     // Boost score if sentiment is very negative
     if (sentimentResult && sentimentResult[0].label === 'NEGATIVE') {
-      adjustedToxicityScore = Math.min(1, toxicityScore * 1.15);
+      adjustedToxicityScore = Math.min(1, adjustedToxicityScore * 1.12);
     }
 
-    const isAbusive = adjustedToxicityScore > 0.45; // Lower threshold for better detection
+    // Rule-based boost: if rule system detects specific severe patterns, trust it
+    if (ruleScore > adjustedToxicityScore && ruleAnalysis.severity === 'high') {
+      adjustedToxicityScore = Math.min(1, (adjustedToxicityScore * 0.55) + (ruleScore * 0.45));
+    } else if (ruleScore > 0.5 && adjustedToxicityScore < 0.4) {
+      // Rule system sees clear abuse the ML missed – give it 35% weight
+      adjustedToxicityScore = Math.min(1, (adjustedToxicityScore * 0.65) + (ruleScore * 0.35));
+    }
 
-    // Determine abuse type with more granularity
-    let abuseType = undefined;
+    const isAbusive = adjustedToxicityScore > 0.40 || ruleAnalysis.isAbusive;
+
+    // Prefer rule-based category label (more specific) over generic ML score thresholds
+    let abuseType: string | undefined;
     if (isAbusive) {
-      if (adjustedToxicityScore > 0.85) {
+      if (ruleAnalysis.abuseType && ruleAnalysis.abuseType !== 'Potentially Toxic') {
+        abuseType = ruleAnalysis.abuseType;
+      } else if (adjustedToxicityScore > 0.87) {
         abuseType = 'Severe Harassment';
-      } else if (adjustedToxicityScore > 0.7) {
+      } else if (adjustedToxicityScore > 0.70) {
         abuseType = 'Harassment';
       } else if (adjustedToxicityScore > 0.55) {
         abuseType = 'Hostile Language';
@@ -151,31 +164,29 @@ export const analyzeMessage = async (text: string) => {
       emotions = generateEmotions(text, adjustedToxicityScore);
     }
 
-    // Enhanced severity calculation
+    // Enhanced severity calculation combining ML + rule signals
     let severity: 'safe' | 'low' | 'medium' | 'high' = 'safe';
-    
-    // Consider both toxicity and emotional intensity
     const maxEmotionScore = Math.max(...emotions.map(e => e.score));
-    const combinedScore = (adjustedToxicityScore * 0.7) + (maxEmotionScore * 0.3);
-    
-    if (combinedScore > 0.8 || adjustedToxicityScore > 0.85) {
+    const combinedScore = (adjustedToxicityScore * 0.75) + (maxEmotionScore * 0.25);
+
+    if (combinedScore > 0.75 || adjustedToxicityScore > 0.85 || ruleAnalysis.severity === 'high') {
       severity = 'high';
-    } else if (combinedScore > 0.65 || adjustedToxicityScore > 0.7) {
+    } else if (combinedScore > 0.55 || adjustedToxicityScore > 0.65 || ruleAnalysis.severity === 'medium') {
       severity = 'medium';
-    } else if (combinedScore > 0.45 || adjustedToxicityScore > 0.45) {
+    } else if (combinedScore > 0.35 || adjustedToxicityScore > 0.40 || ruleAnalysis.severity === 'low') {
       severity = 'low';
     }
 
     return {
       isAbusive,
-      abuseScore: adjustedToxicityScore,
+      abuseScore: Math.round(adjustedToxicityScore * 1000) / 1000,
       abuseType,
       emotions,
       severity,
     };
   } catch (error) {
     console.error('ML Analysis error:', error);
-    
+
     // Fallback to rule-based analysis
     const simpleAnalysis = simpleTextAnalysis(text);
     return simpleAnalysis;
@@ -188,32 +199,44 @@ const generateEmotions = (text: string, toxicityScore: number) => {
   const words = textLower.split(/\s+/);
   const emotions: Array<{ label: string; score: number }> = [];
 
-  // Enhanced emotion lexicons with weighted words
+  // Expanded emotion lexicons with weighted words – updated from dataset analysis
   const emotionLexicon = {
     anger: {
-      high: ['hate', 'furious', 'rage', 'bastard', 'asshole', 'fuck', 'bitch'],
-      medium: ['angry', 'mad', 'annoyed', 'pissed', 'irritated', 'damn'],
-      low: ['upset', 'frustrated', 'bothered', 'displeased']
+      high: ['hate', 'furious', 'rage', 'bastard', 'asshole', 'fuck', 'bitch',
+             'kill', 'murder', 'merk', 'lynch', 'disgusting', 'pathetic', 'filth',
+             'scum', 'trash', 'garbage', 'subhuman', 'outraged', 'livid', 'savage'],
+      medium: ['angry', 'mad', 'annoyed', 'pissed', 'irritated', 'damn', 'stupid',
+               'idiot', 'moron', 'loser', 'worthless', 'fed up', 'raging', 'crap',
+               'terrible', 'awful', 'horrible', 'dumbass', 'jerk', 'creep'],
+      low: ['upset', 'frustrated', 'bothered', 'displeased', 'annoying', 'sucks', 'ugh']
     },
     sadness: {
-      high: ['depressed', 'hopeless', 'devastated', 'miserable', 'worthless'],
-      medium: ['sad', 'unhappy', 'disappointed', 'hurt', 'lonely'],
-      low: ['down', 'blue', 'gloomy', 'sorry']
+      high: ['depressed', 'hopeless', 'devastated', 'miserable', 'worthless', 'broken',
+             'suicidal', 'crying', 'heartbroken', 'destroyed', 'numb', 'shattered'],
+      medium: ['sad', 'unhappy', 'disappointed', 'hurt', 'lonely', 'regret', 'sorry',
+               'mourning', 'grieving', 'distressed', 'miss you', 'lost'],
+      low: ['down', 'blue', 'gloomy', 'sorry', 'bummed', 'meh', 'whatever']
     },
     joy: {
-      high: ['amazing', 'wonderful', 'fantastic', 'incredible', 'love'],
-      medium: ['happy', 'great', 'good', 'nice', 'pleased'],
-      low: ['okay', 'fine', 'alright', 'decent']
+      high: ['amazing', 'wonderful', 'fantastic', 'incredible', 'love', 'excited',
+             'thrilled', 'elated', 'overjoyed', 'ecstatic', 'awesome'],
+      medium: ['happy', 'great', 'good', 'nice', 'pleased', 'glad', 'cheerful',
+               'content', 'enjoy', 'fun', 'lol', 'haha', 'cool', 'sweet'],
+      low: ['okay', 'fine', 'alright', 'decent', 'not bad', 'sure']
     },
     fear: {
-      high: ['terrified', 'horrified', 'panic', 'dread'],
-      medium: ['scared', 'afraid', 'anxious', 'worried', 'nervous'],
-      low: ['concerned', 'uneasy', 'uncertain']
+      high: ['terrified', 'horrified', 'panic', 'dread', 'nightmare', 'terror',
+             'threatened', 'stalking', 'danger', 'attack'],
+      medium: ['scared', 'afraid', 'anxious', 'worried', 'nervous', 'unsafe',
+               'uncomfortable', 'uneasy', 'threatened'],
+      low: ['concerned', 'uncertain', 'cautious', 'unsure']
     },
     disgust: {
-      high: ['disgusting', 'revolting', 'repulsive', 'vile'],
-      medium: ['gross', 'nasty', 'sick', 'awful'],
-      low: ['unpleasant', 'distasteful', 'icky']
+      high: ['disgusting', 'revolting', 'repulsive', 'vile', 'repugnant',
+             'putrid', 'filthy', 'foul', 'despicable', 'degenerate'],
+      medium: ['gross', 'nasty', 'sick', 'awful', 'offensive', 'horrible', 'atrocious',
+               'unacceptable', 'shameful', 'appalling'],
+      low: ['unpleasant', 'distasteful', 'icky', 'weird', 'bad', 'cringe']
     }
   };
 
@@ -262,72 +285,164 @@ const generateEmotions = (text: string, toxicityScore: number) => {
 };
 
 // Enhanced rule-based text analysis with comprehensive pattern matching
+// Patterns derived from training dataset analysis (3DatasetsCombined.csv – 51 k samples)
 const simpleTextAnalysis = (text: string) => {
   const textLower = text.toLowerCase();
-  const words = textLower.split(/\s+/);
-  
-  // Comprehensive toxicity patterns with severity weights
+  const words = textLower.split(/\W+/).filter(Boolean);
+
+  // ── Severity-graded toxicity phrases ───────────────────────────────────────
   const toxicityPatterns = {
+    // Death threats / extreme violence → 1.0 weight
     severe: [
       'kill yourself', 'kys', 'end your life', 'should die', 'deserve to die',
-      'kill you', 'rape', 'lynch', 'murder', 'terrorist', 'subhuman'
+      'kill you', 'i will kill', 'gonna kill', 'gonna murder', 'i hope you die',
+      'rape you', 'lynch you', 'hang yourself', 'slit your throat',
+      'shoot you', 'bomb you', 'blow you up', 'die bitch', 'die nigger',
     ],
+    // Strong slurs / directed attacks → 0.75 weight each
     high: [
       'hate you', 'fuck you', 'piece of shit', 'asshole', 'bastard',
-      'bitch', 'whore', 'slut', 'retard', 'faggot', 'cunt'
+      'bitch', 'whore', 'slut', 'retard', 'retarded', 'faggot', 'fag',
+      'cunt', 'dyke', 'tranny', 'subhuman', 'filth', 'scum', 'vermin',
+      'deport all', 'go back to', 'you people', 'dirty muslim', 'dirty jew',
+      'sand nigger', 'towelhead', 'wetback', 'spic', 'chink', 'gook',
+      'cracker', 'white trash', 'trailer trash', 'nazi', 'isis lover',
+      'terrorist', 'jihadi', 'savages', 'animals',
     ],
+    // Moderate insults / misogyny / dehumanisation → 0.45 weight
     medium: [
-      'hate', 'stupid', 'idiot', 'moron', 'dumb', 'loser', 
-      'pathetic', 'worthless', 'useless', 'trash', 'garbage'
+      'hate', 'stupid', 'idiot', 'moron', 'dumb', 'loser',
+      'pathetic', 'worthless', 'useless', 'trash', 'garbage',
+      'hoe', 'thot', 'skank', 'slag', 'tart',
+      'negro', 'colored', 'muzzie', 'muzzies', 'islamist',
+      'extremist', 'jihadist', 'infidel', 'kaffir',
+      'rape', 'rapist', 'pedo', 'perv', 'predator',
+      'sexist', 'racist', 'bigot', 'homophobic',
     ],
+    // Mild incivility → 0.20 weight
     low: [
       'shut up', 'annoying', 'awful', 'terrible', 'suck',
-      'worst', 'disgusting', 'gross', 'nasty'
-    ]
+      'worst', 'disgusting', 'gross', 'nasty', 'toxic',
+      'cringe', 'dumb ass', 'jackass', 'jerk',
+    ],
   };
 
-  let toxicityScore = 0;
-  const matchedPatterns = { severe: 0, high: 0, medium: 0, low: 0 };
+  // ── Category-level abuse buckets (for abuse type labelling) ────────────────
+  const abuseCategories = {
+    racial_slur: [
+      'sand nigger', 'wetback', 'spic', 'chink', 'gook', 'towelhead',
+      'negro', 'colored', 'negro', 'cracker', 'white trash',
+    ],
+    hate_speech: [
+      'dirty muslim', 'dirty jew', 'muzzie', 'muzzies', 'islamist', 'kaffir',
+      'jihadist', 'terrorist', 'isis lover', 'nazi', 'savages', 'subhuman',
+      'animals', 'vermin', 'filth', 'scum', 'deport all', 'go back to',
+      'you people', 'infidel', 'extremist',
+    ],
+    sexual_harassment: [
+      'rape', 'rapist', 'rape you', 'sexual assault', 'grope',
+      'pedo', 'perv', 'predator', 'touching', 'touching without',
+    ],
+    misogyny: [
+      'whore', 'slut', 'hoe', 'thot', 'skank', 'slag', 'tart',
+      'bitch', 'send nudes', 'go back to kitchen',
+    ],
+    homophobia: [
+      'faggot', 'fag', 'dyke', 'tranny', 'queer', 'homo',
+    ],
+    threat: [
+      'kill yourself', 'kys', 'kill you', 'i will kill', 'gonna kill',
+      'gonna murder', 'lynch', 'hang yourself', 'shoot you', 'bomb you',
+      'slit your throat', 'i hope you die', 'die bitch',
+    ],
+    ableism: [
+      'retard', 'retarded', 'spaz', 'spastic', 'cripple', 'handicapped',
+    ],
+  };
 
-  // Check for phrase patterns first (more severe)
-  Object.entries(toxicityPatterns).forEach(([severity, patterns]) => {
+  type Severity = keyof typeof toxicityPatterns;
+  const weights: Record<Severity, number> = { severe: 1.0, high: 0.75, medium: 0.45, low: 0.20 };
+  const matchedPatterns: Record<Severity, number> = { severe: 0, high: 0, medium: 0, low: 0 };
+  const categoryHits: Record<string, number> = {};
+
+  // ── Phrase matching ────────────────────────────────────────────────────────
+  (Object.entries(toxicityPatterns) as [Severity, string[]][]).forEach(([severity, patterns]) => {
     patterns.forEach(pattern => {
       if (textLower.includes(pattern)) {
-        matchedPatterns[severity as keyof typeof matchedPatterns]++;
+        matchedPatterns[severity]++;
       }
     });
   });
 
-  // Calculate weighted toxicity score
-  toxicityScore = 
-    (matchedPatterns.severe * 1.0) +
-    (matchedPatterns.high * 0.7) +
-    (matchedPatterns.medium * 0.4) +
-    (matchedPatterns.low * 0.2);
+  // ── Category matching ──────────────────────────────────────────────────────
+  Object.entries(abuseCategories).forEach(([category, terms]) => {
+    let hits = 0;
+    terms.forEach(term => { if (textLower.includes(term)) hits++; });
+    if (hits > 0) categoryHits[category] = hits;
+  });
 
-  // Normalize by text length (longer texts get slightly adjusted)
-  const lengthFactor = Math.min(1, words.length / 20);
-  toxicityScore = Math.min(1, toxicityScore * (0.7 + lengthFactor * 0.3));
-
-  // Check for ALL CAPS (aggressive tone)
-  const capsRatio = (text.match(/[A-Z]/g) || []).length / text.length;
-  if (capsRatio > 0.6 && text.length > 10) {
-    toxicityScore = Math.min(1, toxicityScore * 1.2);
+  // ── Word-level n-word variants (very common in dataset) ────────────────────
+  const nWordPattern = /\bn[i1][g9][g9][a@e3][rs]?\b/i;
+  if (nWordPattern.test(text)) {
+    categoryHits['racial_slur'] = (categoryHits['racial_slur'] || 0) + 2;
+    matchedPatterns.high++;
   }
 
-  // Check for excessive punctuation (!!!, ???)
-  const exclamationCount = (text.match(/!/g) || []).length;
-  if (exclamationCount > 2) {
-    toxicityScore = Math.min(1, toxicityScore * 1.1);
+  // ── Compute raw score ──────────────────────────────────────────────────────
+  let toxicityScore =
+    matchedPatterns.severe * weights.severe +
+    matchedPatterns.high   * weights.high   +
+    matchedPatterns.medium * weights.medium +
+    matchedPatterns.low    * weights.low;
+
+  // Diminishing returns for many low matches
+  toxicityScore = 1 - Math.exp(-toxicityScore * 1.4);
+
+  // ── Signal boosters ────────────────────────────────────────────────────────
+  // ALL-CAPS aggression signal
+  const alphaChars = (text.match(/[a-z]/gi) || []).length;
+  const capsChars  = (text.match(/[A-Z]/g) || []).length;
+  if (alphaChars > 8 && capsChars / alphaChars > 0.65) {
+    toxicityScore = Math.min(1, toxicityScore * 1.25 + 0.05);
   }
 
-  const isAbusive = toxicityScore > 0.4;
-  
-  let abuseType = undefined;
+  // Many exclamation marks or "!!!"
+  const excCount = (text.match(/!/g) || []).length;
+  if (excCount >= 3) {
+    toxicityScore = Math.min(1, toxicityScore + 0.05);
+  }
+
+  // Multiple severe or high hits → compound boost
+  const totalHighPlus = matchedPatterns.severe + matchedPatterns.high;
+  if (totalHighPlus >= 3) {
+    toxicityScore = Math.min(1, toxicityScore + 0.15);
+  }
+
+  // ── Determine primary abuse type ────────────────────────────────────────────
+  const isAbusive = toxicityScore > 0.35 || matchedPatterns.severe > 0 || matchedPatterns.high >= 1;
+
+  let abuseType: string | undefined;
   if (isAbusive) {
-    if (matchedPatterns.severe > 0 || toxicityScore > 0.85) {
-      abuseType = 'Severe Harassment';
-    } else if (matchedPatterns.high > 0 || toxicityScore > 0.7) {
+    // Pick the category with the most hits as the primary label
+    const topCategory = Object.entries(categoryHits).sort((a, b) => b[1] - a[1])[0]?.[0];
+
+    if (matchedPatterns.severe > 0 || toxicityScore > 0.87) {
+      abuseType = topCategory === 'threat' || matchedPatterns.severe > 0
+        ? 'Violent Threat'
+        : 'Severe Harassment';
+    } else if (topCategory === 'racial_slur') {
+      abuseType = 'Racial Slur';
+    } else if (topCategory === 'hate_speech') {
+      abuseType = 'Hate Speech';
+    } else if (topCategory === 'sexual_harassment') {
+      abuseType = 'Sexual Harassment';
+    } else if (topCategory === 'misogyny') {
+      abuseType = 'Misogyny / Sexism';
+    } else if (topCategory === 'homophobia') {
+      abuseType = 'Homophobic Slur';
+    } else if (topCategory === 'ableism') {
+      abuseType = 'Ableist Language';
+    } else if (toxicityScore > 0.70) {
       abuseType = 'Harassment';
     } else if (toxicityScore > 0.55) {
       abuseType = 'Hostile Language';
@@ -335,23 +450,26 @@ const simpleTextAnalysis = (text: string) => {
       abuseType = 'Potentially Toxic';
     }
   }
-  
+
   const emotions = generateEmotions(text, toxicityScore);
-  
+
+  // ── Severity level ──────────────────────────────────────────────────────────
   let severity: 'safe' | 'low' | 'medium' | 'high' = 'safe';
-  if (toxicityScore > 0.8 || matchedPatterns.severe > 0) {
+  if (toxicityScore > 0.75 || matchedPatterns.severe > 0) {
     severity = 'high';
-  } else if (toxicityScore > 0.6 || matchedPatterns.high > 0) {
+  } else if (toxicityScore > 0.55 || matchedPatterns.high >= 2) {
     severity = 'medium';
-  } else if (toxicityScore > 0.4) {
+  } else if (toxicityScore > 0.35 || matchedPatterns.high >= 1) {
     severity = 'low';
   }
-  
+
   return {
     isAbusive,
-    abuseScore: toxicityScore,
+    abuseScore: Math.round(toxicityScore * 1000) / 1000,
     abuseType,
     emotions,
     severity,
+    categoryHits,  // expose for debugging / admin panel
   };
 };
+

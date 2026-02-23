@@ -32,8 +32,12 @@ const routes = [
   },
 ];
 
-const routerOptions = { future: { v7_startTransition: true } } as any;
-const router = createBrowserRouter(routes, routerOptions);
+const router = createBrowserRouter(routes, {
+  future: {
+    v7_startTransition: true,
+    v7_relativeSplatPath: true,
+  },
+});
 
 const App = () => (
   <QueryClientProvider client={queryClient}>

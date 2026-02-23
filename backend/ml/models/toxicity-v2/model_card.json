@@ -1,0 +1,45 @@
+{
+  "model_type": "sklearn-tfidf-logreg",
+  "threshold": 0.45,
+  "labels": {
+    "0": "clean",
+    "1": "toxic"
+  },
+  "num_labels": 2,
+  "train_rows": 82885,
+  "val_rows": 9210,
+  "datasets": [
+    "3DatasetsCombined.csv",
+    "labeled_data.csv",
+    "aggression_parsed_dataset.csv"
+  ],
+  "metrics": {
+    "roc_auc": 0.9441,
+    "f1_toxic": 0.8586,
+    "f1_clean": 0.881,
+    "f1_macro": 0.8698,
+    "confusion_matrix": [
+      [
+        4406,
+        571
+      ],
+      [
+        619,
+        3614
+      ]
+    ],
+    "per_source": {
+      "aggression": {
+        "rows": 4467,
+        "f1_toxic": 0.8088,
+        "f1_clean": 0.9138
+      },
+      "combined": {
+        "rows": 4743,
+        "f1_toxic": 0.8832,
+        "f1_clean": 0.8286
+      }
+    }
+  },
+  "text_cleaning": true
+}

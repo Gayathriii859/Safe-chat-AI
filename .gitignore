@@ -49,3 +49,11 @@ coverage/
 *.pem
 .vercel
 *.tsbuildinfo
+
+# ML training datasets (large files – download separately)
+backend/ml/datasets/*.csv
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.log

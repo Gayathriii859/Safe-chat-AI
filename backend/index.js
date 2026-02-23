@@ -978,9 +978,36 @@ app.post('/api/analyze', async (req, res) => {
   const { text } = req.body || {};
   if (!text) return res.status(400).json({ error: 'missing text' });
 
-  // If HF token and model are provided, call the Hugging Face Inference API
+  // ── 1. Try local ML inference server first ──────────────────────────────────
+  const ML_SERVER = process.env.ML_SERVER_URL || 'http://localhost:8001';
+  try {
+    const mlRes = await fetch(`${ML_SERVER}/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (mlRes.ok) {
+      const mlJson = await mlRes.json();
+      if (mlJson?.ok && mlJson?.result) {
+        const r = mlJson.result;
+        return res.json({
+          data: {
+            is_abusive: !!r.is_abusive,
+            abuse_score: r.abuse_score ?? 0,
+            abuse_type: r.abuse_type ?? null,
+            severity: r.severity ?? 'safe',
+            emotions: [],           // inference server doesn't produce emotions
+            category_hits: r.category_hits ?? {},
+          },
+        });
+      }
+    }
+  } catch (_) { /* inference server not running – fall through */ }
+
+  // ── 2. Try Hugging Face Inference API if token provided ─────────────────────
   const HF_TOKEN = process.env.HF_API_TOKEN;
-  const HF_MODEL = process.env.HF_MODEL || 'facebook/bart-large-mnli';
+  const HF_MODEL = process.env.HF_MODEL || 'unitary/toxic-bert';
   try {
     if (HF_TOKEN) {
       const hfRes = await fetch(`https://api-inference.huggingface.co/models/${HF_MODEL}`, {
@@ -990,47 +1017,79 @@ app.post('/api/analyze', async (req, res) => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ inputs: text }),
+        signal: AbortSignal.timeout(5000),
       });
       const hfJson = await hfRes.json();
-      // Return raw hf response under 'raw' and map some common fields if present
       const out = { raw: hfJson };
-      // best-effort mapping for classification/sentiment outputs
+      let abuse_score = 0;
       if (Array.isArray(hfJson)) {
-        out.is_abusive = hfJson.some(item => item.label && /toxic|abusive|hate|offensive/i.test(item.label));
+        const toxicItem = hfJson.find(item => /toxic|abusive|hate|offensive/i.test(item?.label ?? ''));
+        if (toxicItem) abuse_score = toxicItem.score;
+        out.is_abusive = abuse_score > 0.45;
       } else if (hfJson.label) {
         out.is_abusive = /toxic|abusive|hate|offensive/i.test(hfJson.label);
+        abuse_score = hfJson.score ?? (out.is_abusive ? 0.8 : 0.1);
       }
+      out.abuse_score = abuse_score;
+      out.severity = abuse_score > 0.75 ? 'high' : abuse_score > 0.55 ? 'medium' : abuse_score > 0.35 ? 'low' : 'safe';
       return res.json({ data: out });
     }
   } catch (err) {
     console.warn('HF inference failed:', err.message || err);
   }
 
-  // Fallback heuristic: profanity list and emotion keywords
-  const banned = ['fuck','shit','bitch','idiot','stupid','asshole','nigger','fag'];
-  const emotionsMap = {
-    anger: ['angry','angryly','rage','furious','mad'],
-    joy: ['happy','joy','glad','pleased','delighted'],
-    sadness: ['sad','unhappy','depressed','sorrow'],
-    fear: ['afraid','scared','fear','terrified'],
-    disgust: ['disgust','disgusted','gross']
-  };
+  // ── 3. Expanded rule-based fallback ─────────────────────────────────────────
   const textLc = text.toLowerCase();
-  let found = [];
-  let badCount = 0;
-  for (const b of banned) if (textLc.includes(b)) badCount++;
-  for (const [emo, kws] of Object.entries(emotionsMap)) {
-    for (const k of kws) if (textLc.includes(k)) { found.push(emo); break; }
-  }
-  const abuse_score = Math.min(1, badCount / 3);
-  const is_abusive = abuse_score > 0;
-  const analysis = {
-    is_abusive,
-    abuse_score,
-    abuse_type: is_abusive ? 'profanity' : null,
-    emotions: found,
+
+  const patternSets = {
+    threat:            ['kill yourself','kys','kill you','gonna kill','i will kill','lynch','murder','hang yourself','shoot you','die bitch','i hope you die','deserve to die'],
+    racial_slur:       ['wetback','spic','chink','gook','towelhead','sand nigger','negro','cracker','white trash'],
+    hate_speech:       ['muzzie','muzzies','islamist','kaffir','jihadist','terrorist','nazi','subhuman','savages','vermin','filth','scum','deport all'],
+    sexual_harassment: ['rape','rapist','sexual assault','grope','pedo','predator'],
+    misogyny:          ['whore','slut','skank','thot','slag','send nudes'],
+    homophobia:        ['faggot','fag','dyke','tranny'],
+    ableism:           ['retard','retarded','spaz','spastic'],
+    profanity:         ['fuck you','piece of shit','asshole','bastard','bitch','cunt','shit head','motherfucker'],
+    mild:              ['hate','stupid','idiot','moron','dumb','loser','pathetic','worthless','trash','garbage','shut up','annoying'],
   };
-  res.json({ data: analysis });
+
+  const weights = { threat:1.0, racial_slur:0.85, hate_speech:0.80, sexual_harassment:0.85, misogyny:0.75, homophobia:0.75, ableism:0.65, profanity:0.60, mild:0.25 };
+  const abuseLabelMap = { threat:'Violent Threat', racial_slur:'Racial Slur', hate_speech:'Hate Speech', sexual_harassment:'Sexual Harassment', misogyny:'Misogyny / Sexism', homophobia:'Homophobic Slur', ableism:'Ableist Language', profanity:'Profanity', mild:'Hostile Language' };
+
+  // n-word regex
+  const nWordHit = /\bn[i1][g9][g9][a@e3][rs]?\b/i.test(text);
+
+  let rawScore = 0;
+  const categoryHits = {};
+  for (const [cat, terms] of Object.entries(patternSets)) {
+    let hits = terms.filter(t => textLc.includes(t)).length;
+    if (cat === 'racial_slur' && nWordHit) hits += 2;
+    if (hits > 0) {
+      categoryHits[cat] = hits;
+      rawScore += hits * weights[cat];
+    }
+  }
+  // Also check standalone n-word
+  if (nWordHit && !categoryHits['racial_slur']) {
+    categoryHits['racial_slur'] = 2;
+    rawScore += 2 * weights['racial_slur'];
+  }
+
+  const abuse_score = Math.min(1, 1 - Math.exp(-rawScore * 1.3));
+
+  // Determine primary category (highest severity × hits)
+  const topCat = Object.entries(categoryHits).sort((a, b) => (b[1] * weights[b[0]]) - (a[1] * weights[a[0]]))[0]?.[0];
+  const is_abusive = abuse_score > 0.30 || !!topCat;
+  const abuse_type = is_abusive ? (abuseLabelMap[topCat] ?? 'Potentially Toxic') : null;
+  const severity = abuse_score > 0.75 ? 'high' : abuse_score > 0.55 ? 'medium' : abuse_score > 0.30 ? 'low' : 'safe';
+
+  const emotionsMap = { anger:['angry','rage','furious','mad','hate'], joy:['happy','joy','glad','pleased'], sadness:['sad','unhappy','depressed','sorrow'], fear:['afraid','scared','fear','terrified'], disgust:['disgust','disgusted','gross','revolting'] };
+  const emotions = [];
+  for (const [emo, kws] of Object.entries(emotionsMap)) {
+    if (kws.some(k => textLc.includes(k))) emotions.push({ label: emo, score: 0.7 });
+  }
+
+  res.json({ data: { is_abusive, abuse_score: Math.round(abuse_score * 1000) / 1000, abuse_type, severity, emotions, category_hits: categoryHits } });
 });
 
 // Export dataset (messages + annotations) for offline training
