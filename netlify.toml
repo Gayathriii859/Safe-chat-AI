@@ -1,6 +1,6 @@
 [build]
   base = "frontend"
-  command = "npm install && npm run build"
+  command = "npm install --legacy-peer-deps && npm run build"
   publish = "dist"
 
 [[redirects]]
@@ -10,7 +10,7 @@
 
 [build.environment]
   NODE_VERSION = "18"
-  NPM_VERSION = "9"
+  NPM_VERSION = "10"
   VITE_BACKEND_URL = "https://safe-chat-ai.onrender.com"
   VITE_SUPABASE_URL = "https://btldyzppvjhvtzadxugw.supabase.co"
   VITE_SUPABASE_PROJECT_ID = "btldyzppvjhvtzadxugw"
