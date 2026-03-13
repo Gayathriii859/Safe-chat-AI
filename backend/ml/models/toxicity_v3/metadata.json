@@ -1,0 +1,16 @@
+{
+  "accuracy": 0.9009081735620585,
+  "f1_macro": 0.7226897332665612,
+  "f1_weighted": 0.8923814946858611,
+  "cv_mean": 0.8853184180891069,
+  "cv_std": 0.005135224813930901,
+  "test_samples": 4955,
+  "train_samples": 19818,
+  "features": 5000,
+  "classes": [
+    "hate_speech",
+    "offensive_language",
+    "neutral"
+  ],
+  "trained_at": "2026-03-13T20:01:54.936460"
+}

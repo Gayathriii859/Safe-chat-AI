@@ -100,21 +100,30 @@ async function analyzeTextWithML(text) {
     
     let output;
     try {
-      output = execSync(`python "${mlScriptPath}" "${text.replace(/"/g, '\\"')}"`, {
+      const cmd = `python "${mlScriptPath}" "${text.replace(/"/g, '\\"')}"`;
+      console.log('[ML] Executing Python prediction...');
+      output = execSync(cmd, {
         timeout: 5000,
         encoding: 'utf-8',
         maxBuffer: 1024 * 1024, // 1MB buffer
+        cwd: __dirname,
+        stdio: ['pipe', 'pipe', 'pipe']
       }).trim();
+      console.log('[ML] Prediction output received');
     } catch (err) {
       // Model might not be available, fall back to next analyzer
+      console.warn('[ML] Python execution error:', err.message.split('\n')[0]);
       return null;
     }
 
     const prediction = JSON.parse(output);
 
     if (prediction.error) {
+      console.warn('[ML] Prediction error:', prediction.error);
       return null;
     }
+    
+    console.log('[ML] Prediction successful:', prediction.class, `(${prediction.confidence}%)`);
 
     // Map ML class to abuse score
     let abuseScore = 0;
@@ -143,11 +152,12 @@ async function analyzeTextWithML(text) {
       severity: scoreToSeverity(abuseScore),
       emotions: [],
       category_hits: categoryHits,
-      analysis_source: `ml-classifier:toxicity_v3 (confidence: ${prediction.confidence}%)`,
+      analysis_source: `ml-classifier:toxicity_v4 (confidence: ${prediction.confidence}%)`,
       raw_prediction: prediction,
     };
   } catch (err) {
     // Silent fail - fall back to other analyzers
+    console.warn('[ML] Analyzer exception:', err.message.split('\n')[0]);
     return null;
   }
 }
@@ -258,6 +268,7 @@ function normalizeAnalysis(raw, text) {
     emotions,
     category_hits: categoryHits,
     analysis_source: raw?.analysis_source || fallback.analysis_source,
+    ...(raw?.raw_prediction && { raw_prediction: raw.raw_prediction }),
   };
 }
 

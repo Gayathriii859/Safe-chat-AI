@@ -1,0 +1,21 @@
+{
+  "accuracy": 0.8926282051282052,
+  "f1_macro": 0.6958717404298168,
+  "f1_weighted": 0.8830100089070484,
+  "cv_mean": 0.8555970617890918,
+  "cv_std": 0.0064662069459365,
+  "test_samples": 4992,
+  "train_samples": 19968,
+  "features": 5000,
+  "classes": [
+    "hate_speech",
+    "neutral",
+    "offensive_language"
+  ],
+  "trained_at": "2026-03-13T20:31:10.840628",
+  "dataset": {
+    "ngram_samples": 178,
+    "labeled_samples": 24783,
+    "combined_samples": 24960
+  }
+}
