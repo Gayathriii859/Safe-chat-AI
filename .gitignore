@@ -48,6 +48,18 @@ coverage/
 # Misc
 *.pem
 .vercel
+
+# Machine Learning Model Files (large binary files - ignored to keep repo size manageable)
+# Models are trained during deployment or can be downloaded separately
+*.joblib
+backend/ml/models/*/model.joblib
+backend/ml/models/*/vectorizer.joblib
+backend/models/*/model.joblib
+backend/models/*/vectorizer.joblib
+
+# Training datasets (large CSV files)
+*.csv
+!backend/ml/datasets/safety_lexicons.csv
 *.tsbuildinfo
 
 # ML training datasets (large files – download separately)
