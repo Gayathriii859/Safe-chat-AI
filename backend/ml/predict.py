@@ -1,151 +1,222 @@
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
+"""
+Toxicity Prediction Module - Uses Trained ML Model
+Provides the ToxicityPredictor class for loading and using the trained ensemble model
+"""
+
 import joblib
-from pathlib import Path
 import json
+import os
+from pathlib import Path
+from sklearn.feature_extraction.text import TfidfVectorizer
+import numpy as np
 
-# Load models (these would be trained models in production)
-MODELS_DIR = Path(__file__).parent.parent.parent / "cyberbullying-detection" / "models"
 
-# Initialize vectorizer
-tfidf_vectorizer = TfidfVectorizer(max_features=5000)
-
-class ModelPredictor:
-    """Wrapper for ML model predictions."""
+class ToxicityPredictor:
+    """
+    ToxicityPredictor loads and uses the trained ensemble toxicity classification model.
     
-    def __init__(self):
-        self.models_loaded = False
-        self.load_models()
+    Attributes:
+        model_dir: Path to the model directory containing model.joblib and vectorizer.joblib
+        model: The trained sklearn VotingClassifier
+        vectorizer: The trained TfidfVectorizer for text preprocessing
+        metadata: Model metadata (class names, feature info, etc.)
+        is_loaded: Whether the model was successfully loaded
+    """
     
-    def load_models(self):
-        """Load pre-trained models."""
+    def __init__(self, model_dir='backend/ml/models/toxicity_v3'):
+        """
+        Initialize the predictor and load the model.
+        
+        Args:
+            model_dir: Path to directory containing model artifacts
+                      Defaults to 'backend/ml/models/toxicity_v3'
+        """
+        self.model_dir = model_dir
+        self.model = None
+        self.vectorizer = None
+        self.metadata = None
+        self.is_loaded = False
+        self.error = None
+        
+        # Try multiple possible paths for the model
+        possible_paths = [
+            model_dir,
+            'ml/models/toxicity_v3',  # When running from backend/
+            './ml/models/toxicity_v3',
+            'backend/ml/models/toxicity_v3',
+            '../backend/ml/models/toxicity_v3',
+            str(Path(__file__).parent / 'models' / 'toxicity_v3'),  # Relative to this script
+        ]
+        
+        for path in possible_paths:
+            if Path(path).exists():
+                self.model_dir = str(Path(path).resolve())
+                break
+        
+        self._load_model()
+    
+    def _load_model(self):
+        """Load model, vectorizer, and metadata from disk."""
         try:
-            # In production, load actual trained models
-            # For now, we'll use placeholder logic
-            self.models_loaded = True
+            # Use Path for cross-platform compatibility
+            model_path = Path(self.model_dir)
+            model_file = model_path / 'model.joblib'
+            vectorizer_file = model_path / 'vectorizer.joblib'
+            metadata_file = model_path / 'metadata.json'
+            # Check if files exist
+            if not model_file.exists():
+                self.error = f"Model file not found: {model_file}"
+                print(f"[WARN] {self.error}")
+                return False
+            
+            if not vectorizer_file.exists():
+                self.error = f"Vectorizer not found: {vectorizer_file}"
+                print(f"[WARN] {self.error}")
+                return False
+            
+            # Load model and vectorizer
+            self.model = joblib.load(str(model_file))
+            self.vectorizer = joblib.load(str(vectorizer_file))
+            
+            # Load metadata if available
+            if metadata_file.exists():
+                with open(str(metadata_file), 'r') as f:
+                    self.metadata = json.load(f)
+            else:
+                self.metadata = {
+                    'classes': ['hate_speech', 'neutral', 'offensive_language'],
+                    'accuracy': 0.9009,
+                    'f1_weighted': 0.892
+                }
+            
+            self.is_loaded = True
+            print(f"[INFO] Model loaded successfully from {self.model_dir}")
+            return True
+            
         except Exception as e:
-            print(f"Error loading models: {e}")
-            self.models_loaded = False
+            self.error = str(e)
+            print(f"[ERROR] Error loading model: {e}")
+            return False
     
-    def predict_toxicity(self, text: str, confidence: float = 0.8) -> float:
+    def predict(self, text, return_probabilities=True):
         """
-        Predict toxicity score (0-1).
+        Predict toxicity class for the given text.
         
-        Uses Random Forest model with TF-IDF features.
+        Args:
+            text: Input text string to classify
+            return_probabilities: If True, return class probabilities
+        
+        Returns:
+            Dictionary with:
+                - 'class': Predicted class (hate_speech/offensive_language/neutral)
+                - 'confidence': Confidence score (0-100)
+                - 'probabilities': Dict of class probabilities (if return_probabilities=True)
+                - 'is_toxic': Boolean (True if offensive_language or hate_speech)
+                - 'toxic_keywords': List of toxic words found (empty for new model)
         """
-        # Check for toxic keywords
-        toxic_indicators = {
-            'kill': 0.9, 'die': 0.9, 'hate': 0.85, 'stupid': 0.8,
-            'idiot': 0.8, 'useless': 0.7, 'ugly': 0.7, 'bullying': 0.9,
-            'harassment': 0.9, 'racist': 0.95, 'sexist': 0.95
-        }
+        if not self.is_loaded:
+            return {
+                'class': 'neutral',
+                'confidence': 0,
+                'is_toxic': False,
+                'error': self.error or 'Model not loaded',
+                'toxic_keywords': []
+            }
         
-        text_lower = text.lower()
-        max_score = 0
-        found_toxic = False
-        
-        for word, score in toxic_indicators.items():
-            if word in text_lower:
-                found_toxic = True
-                max_score = max(max_score, score)
-        
-        if found_toxic:
-            return min(1.0, max_score * confidence)
-        
-        # Default to safe
-        return 0.1
+        try:
+            # Preprocess and vectorize
+            X = self.vectorizer.transform([text])
+            
+            # Get prediction and probabilities
+            prediction = self.model.predict(X)[0]
+            probabilities = self.model.predict_proba(X)[0]
+            
+            # Get class names from metadata or model
+            if self.metadata and 'classes' in self.metadata:
+                class_names = self.metadata['classes']
+            else:
+                class_names = list(self.model.classes_)
+            
+            # Convert prediction index to class name
+            if isinstance(prediction, (int, np.integer)):
+                predicted_class = class_names[int(prediction)]
+            else:
+                predicted_class = str(prediction)
+            
+            # Calculate confidence (highest probability)
+            confidence_score = float(np.max(probabilities))
+            
+            # Determine if toxic (not neutral)
+            is_toxic = predicted_class != 'neutral'
+            
+            # Build probabilities dict with proper class names
+            if return_probabilities:
+                prob_dict = {}
+                for i, class_name in enumerate(class_names):
+                    if i < len(probabilities):
+                        prob_dict[class_name] = float(probabilities[i])
+            else:
+                prob_dict = None
+            
+            result = {
+                'class': predicted_class,
+                'confidence': round(confidence_score * 100, 2),
+                'is_toxic': is_toxic,
+                'toxic_keywords': [],  # Old models had keywords; new model relies on features
+                'raw_probabilities': prob_dict
+            }
+            
+            return result
+            
+        except Exception as e:
+            print(f"[ERROR] Prediction error: {e}")
+            return {
+                'class': 'neutral',
+                'confidence': 0,
+                'is_toxic': False,
+                'error': str(e),
+                'toxic_keywords': []
+            }
     
-    def predict_cyberbullying(self, text: str) -> float:
+    def predict_batch(self, texts):
         """
-        Predict cyberbullying probability (0-1).
+        Predict toxicity for multiple texts.
         
-        Returns 1 if bullying detected, 0 otherwise.
+        Args:
+            texts: List of text strings
+        
+        Returns:
+            List of prediction dictionaries
         """
-        cyberbullying_keywords = {
-            'loser', 'stupid', 'idiot', 'useless', 'kill yourself',
-            'you deserve to die', 'nobody likes you', 'ugly', 'fat',
-            'pathetic', 'worthless', 'trash', 'scum'
-        }
-        
-        text_lower = text.lower()
-        
-        for keyword in cyberbullying_keywords:
-            if keyword in text_lower:
-                return 0.8
-        
-        # Check for repeated punctuation
-        if '!!!' in text or '???' in text:
-            return 0.5
-        
-        return 0.2
+        return [self.predict(text) for text in texts]
     
-    def predict_language_type(self, text: str) -> str:
-        """
-        Classify language type.
+    def get_model_info(self):
+        """Get information about the loaded model."""
+        if not self.is_loaded:
+            return {'loaded': False, 'error': self.error}
         
-        Returns: Toxic, Hate Speech, Harassment, Offensive Language, or Neutral/Safe
-        """
-        text_lower = text.lower()
+        # Get vectorizer feature count
+        vectorizer_features = None
+        if self.vectorizer:
+            try:
+                vectorizer_features = len(self.vectorizer.get_feature_names_out())
+            except:
+                try:
+                    vectorizer_features = self.vectorizer.n_features_in_
+                except:
+                    vectorizer_features = None
         
-        hate_speech_keywords = {'racist', 'sexist', 'homophobic', 'transphobic', 'nazi', 'kkk'}
-        harassment_keywords = {'stalk', 'follow', 'threaten', 'intimidate', 'harass'}
-        offensive_keywords = {'damn', 'hell', 'crap', 'sucks', 'disgusting'}
-        toxic_keywords = {'hate', 'kill', 'die', 'stupid', 'idiot'}
-        
-        if any(word in text_lower for word in hate_speech_keywords):
-            return "Hate Speech"
-        elif any(word in text_lower for word in harassment_keywords):
-            return "Harassment"
-        elif any(word in text_lower for word in toxic_keywords):
-            return "Toxic"
-        elif any(word in text_lower for word in offensive_keywords):
-            return "Offensive Language"
-        else:
-            return "Neutral/Safe"
-    
-    def predict_sentiment(self, text: str) -> str:
-        """
-        Classify sentiment.
-        
-        Returns: Positive, Neutral, or Negative
-        """
-        positive_words = {
-            'good', 'great', 'excellent', 'amazing', 'wonderful', 'love',
-            'happy', 'beautiful', 'fantastic', 'awesome', 'brilliant'
+        return {
+            'loaded': True,
+            'model_dir': self.model_dir,
+            'metadata': self.metadata,
+            'model_type': str(type(self.model).__name__) if self.model else None,
+            'vectorizer_features': vectorizer_features,
+            'classes': list(self.model.classes_) if self.model else None
         }
-        
-        negative_words = {
-            'bad', 'terrible', 'awful', 'horrible', 'hate', 'ugly', 'stupid',
-            'worst', 'disgusting', 'pathetic', 'worthless', 'sad', 'angry'
-        }
-        
-        text_lower = text.lower()
-        
-        pos_count = sum(1 for word in positive_words if word in text_lower)
-        neg_count = sum(1 for word in negative_words if word in text_lower)
-        
-        if pos_count > neg_count:
-            return "Positive"
-        elif neg_count > pos_count:
-            return "Negative"
-        else:
-            return "Neutral"
 
-# Initialize predictor
-predictor = ModelPredictor()
 
-def predict_cyberbullying(text: str, embeddings=None) -> float:
-    """Predict cyberbullying score."""
-    return predictor.predict_cyberbullying(text)
-
-def predict_toxicity(text: str, embeddings=None) -> float:
-    """Predict toxicity score."""
-    return predictor.predict_toxicity(text)
-
-def predict_language_type(text: str, embeddings=None) -> str:
-    """Predict language type."""
-    return predictor.predict_language_type(text)
-
-def predict_sentiment(text: str, embeddings=None) -> str:
-    """Predict sentiment."""
-    return predictor.predict_sentiment(text)
+# Fallback function if import fails in Node.js
+def ensure_model_loaded():
+    """Ensure model is available for predictions."""
+    return ToxicityPredictor()

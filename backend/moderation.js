@@ -86,6 +86,72 @@ function deriveAbuseType(categoryHits, abuseScore) {
   return abuseScore > 0.3 ? 'Potentially Toxic' : null;
 }
 
+/**
+ * Analyze text using the trained ML toxicity classifier
+ * Returns analysis in the standardized format
+ */
+async function analyzeTextWithML(text) {
+  try {
+    const { execSync } = require('child_process');
+    const path = require('path');
+
+    // Construct the path to the ML predict CLI script
+    const mlScriptPath = path.join(__dirname, 'ml', 'predict_cli.py');
+    
+    let output;
+    try {
+      output = execSync(`python "${mlScriptPath}" "${text.replace(/"/g, '\\"')}"`, {
+        timeout: 5000,
+        encoding: 'utf-8',
+        maxBuffer: 1024 * 1024, // 1MB buffer
+      }).trim();
+    } catch (err) {
+      // Model might not be available, fall back to next analyzer
+      return null;
+    }
+
+    const prediction = JSON.parse(output);
+
+    if (prediction.error) {
+      return null;
+    }
+
+    // Map ML class to abuse score
+    let abuseScore = 0;
+    const categoryHits = {};
+    const confidence = prediction.confidence / 100; // Convert to 0-1 range
+
+    switch (prediction.class) {
+      case 'hate_speech':
+        abuseScore = 0.75 + (confidence * 0.25); // 0.75-1.0 range
+        categoryHits.hate_speech = 2;
+        break;
+      case 'offensive_language':
+        abuseScore = 0.45 + (confidence * 0.3); // 0.45-0.75 range
+        categoryHits.offensive_language = 1;
+        break;
+      case 'neutral':
+      default:
+        abuseScore = Math.max(0, (confidence - 0.5) * 0.6); // Low base score, adjusted by confidence
+        break;
+    }
+
+    return {
+      is_abusive: abuseScore > 0.3,
+      abuse_score: Math.min(1, Math.max(0, abuseScore)),
+      abuse_type: abuseScore > 0.45 ? deriveAbuseType(categoryHits, abuseScore) : null,
+      severity: scoreToSeverity(abuseScore),
+      emotions: [],
+      category_hits: categoryHits,
+      analysis_source: `ml-classifier:toxicity_v3 (confidence: ${prediction.confidence}%)`,
+      raw_prediction: prediction,
+    };
+  } catch (err) {
+    // Silent fail - fall back to other analyzers
+    return null;
+  }
+}
+
 function fallbackAnalyzeText(text) {
   const textLc = String(text || '').toLowerCase();
   const nWordHit = /\bn[i1][g9][g9][a@e3][rs]?\b/i.test(String(text || ''));
@@ -202,6 +268,14 @@ async function analyzeText(text, options = {}) {
   const mlServerUrl = options.mlServerUrl || process.env.ML_SERVER_URL || 'http://localhost:8001';
   const hfToken = options.hfToken || process.env.HF_API_TOKEN;
   const hfModel = options.hfModel || process.env.HF_MODEL || 'unitary/toxic-bert';
+
+  // Try trained ML model first (fastest, most accurate)
+  try {
+    const mlResult = await analyzeTextWithML(safeText);
+    if (mlResult) return normalizeAnalysis(mlResult, safeText);
+  } catch (_) {
+    // Fall through to the next analyzer.
+  }
 
   try {
     const local = await tryLocalInference(safeText, mlServerUrl);
