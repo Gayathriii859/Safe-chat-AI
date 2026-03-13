@@ -30,6 +30,8 @@ All three CSV files must be in `backend/ml/datasets/`:
 
 After merging + deduplication: **92,095 rows** (46% toxic, 54% clean).
 
+You can also add your own app's collected moderation data by exporting the dataset from the backend and passing it to `--project_export`.
+
 ---
 
 ## Training Scripts
@@ -48,10 +50,25 @@ python backend/ml/train_fast.py `
   --aggression_cap 30000
 ```
 
+Project-specific fine-tuning:
+
+```powershell
+# 1. Export your app's collected moderation data (admin token required)
+curl -H "Authorization: Bearer <admin-token>" http://localhost:4000/api/export-dataset -o backend/ml/datasets/project_export.json
+
+# 2. Retrain with the bundled corpora plus your own messages and annotations
+python backend/ml/train_fast.py `
+  --data_dir backend/ml/datasets `
+  --project_export backend/ml/datasets/project_export.json `
+  --output_dir backend/ml/models/toxicity-v2 `
+  --threshold 0.45
+```
+
 Key flags:
 
 | Flag | Default | Description |
 |---|---|---|
+| `--project_export` | — | JSON produced by `/api/export-dataset`; adds project messages + annotations |
 | `--threshold` | 0.45 | Minimum toxic probability to flag |
 | `--aggression_cap` | 30000 | Max clean rows from aggression dataset |
 | `--skip_combined` | — | Skip 3DatasetsCombined.csv |

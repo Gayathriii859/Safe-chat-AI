@@ -16,6 +16,10 @@ interface Message {
   id: string;
   content: string;
   is_abusive: boolean;
+  is_flagged?: boolean;
+  moderation_status?: string;
+  review_status?: string;
+  user_reports?: number;
   abuse_score: number;
   abuse_type: string | null;
   severity: string;
@@ -31,6 +35,7 @@ const Dashboard = () => {
   const [filter, setFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const { user, signOut } = useAuth();
   const { toast } = useToast();
@@ -41,8 +46,27 @@ const Dashboard = () => {
       navigate('/auth');
       return;
     }
-    fetchData();
+    initDashboard();
   }, [user, navigate]);
+
+  const initDashboard = async () => {
+    setLoading(true);
+    setError(null);
+    setAccessDenied(false);
+    try {
+      const token = await window.storage.getItem('token');
+      const rolesRes = await fetch(`${BACKEND_URL}/api/user_roles/${user?.id}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      const rolesJson = (await rolesRes.json()) as { roles?: string[] };
+
+      // All authenticated users can now access the dashboard
+      await fetchData();
+    } catch (err) {
+      setError('Failed to initialize dashboard');
+      setLoading(false);
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -86,7 +110,7 @@ const Dashboard = () => {
       const json = (await res.json()) as { data?: Message[] };
       const data = json.data || [];
       const total = data.length;
-      const flagged = data.filter((m) => m.severity !== 'safe').length;
+      const flagged = data.filter((m) => m.is_abusive || m.is_flagged || m.moderation_status === 'flagged' || (m.user_reports || 0) > 0 || m.review_status === 'pending_review').length;
       const high = data.filter((m) => m.severity === 'high').length;
       const medium = data.filter((m) => m.severity === 'medium').length;
       setStats({ total, flagged, high, medium });
@@ -108,6 +132,7 @@ const Dashboard = () => {
         },
         body: JSON.stringify({
           is_abusive: !currentStatus,
+          is_flagged: !currentStatus,
           severity: !currentStatus ? 'medium' : 'safe',
         }),
       });
@@ -119,7 +144,7 @@ const Dashboard = () => {
         description: `Message ${!currentStatus ? 'flagged' : 'unflagged'} successfully`,
       });
       
-      await fetchData();
+      await initDashboard();
     } catch (err) {
       toast({
         title: 'Error',
@@ -133,7 +158,7 @@ const Dashboard = () => {
 
   const filteredMessages = messages.filter(msg => {
     if (filter === 'all') return true;
-    if (filter === 'flagged') return msg.is_abusive;
+    if (filter === 'flagged') return msg.is_abusive || msg.is_flagged || msg.moderation_status === 'flagged' || (msg.user_reports || 0) > 0 || msg.review_status === 'pending_review';
     return msg.severity === filter;
   });
 
@@ -194,12 +219,23 @@ const Dashboard = () => {
             <p className="text-muted-foreground">Loading dashboard...</p>
           </div>
         </div>
+      ) : accessDenied ? (
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <div className="text-center">
+            <Shield className="w-8 h-8 mx-auto mb-4 text-warning" />
+            <p className="text-warning font-semibold mb-2">Moderator/Admin access required</p>
+            <p className="text-sm text-muted-foreground mb-4">Your account does not have permission to view the moderation dashboard.</p>
+            <Link to="/chat">
+              <Button variant="outline" size="sm">Go to Chat</Button>
+            </Link>
+          </div>
+        </div>
       ) : error ? (
         <div className="flex items-center justify-center min-h-[60vh]">
           <div className="text-center">
             <AlertTriangle className="w-8 h-8 mx-auto mb-4 text-destructive" />
             <p className="text-destructive font-semibold mb-2">Error loading dashboard</p>
-            <Button onClick={fetchData} variant="outline" size="sm">
+            <Button onClick={initDashboard} variant="outline" size="sm">
               Try Again
             </Button>
           </div>
@@ -287,14 +323,14 @@ const Dashboard = () => {
                         </div>
                         <div className="flex-shrink-0">
                           <Button
-                            variant={message.is_abusive ? 'outline' : 'destructive'}
+                            variant={(message.is_abusive || message.is_flagged || message.moderation_status === 'flagged' || (message.user_reports || 0) > 0 || message.review_status === 'pending_review') ? 'outline' : 'destructive'}
                             size="sm"
-                            onClick={() => toggleFlag(message.id, message.is_abusive)}
+                            onClick={() => toggleFlag(message.id, message.is_abusive || message.is_flagged || message.moderation_status === 'flagged' || (message.user_reports || 0) > 0 || message.review_status === 'pending_review')}
                             disabled={actionLoading === message.id}
                           >
                             {actionLoading === message.id ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : message.is_abusive ? (
+                            ) : (message.is_abusive || message.is_flagged || message.moderation_status === 'flagged' || (message.user_reports || 0) > 0 || message.review_status === 'pending_review') ? (
                               <>
                                 <Flag className="w-4 h-4 sm:mr-1" />
                                 <span className="hidden sm:inline">Unflag</span>

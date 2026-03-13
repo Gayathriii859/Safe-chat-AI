@@ -23,6 +23,17 @@ const messageSchema = new mongoose.Schema({
   abuse_type: String,
   severity: String,
   emotions: { type: Array, default: [] },
+  category_hits: { type: Object, default: {} },
+  analysis_source: { type: String, default: 'server' },
+  analysis_version: { type: String, default: 'moderation-v2' },
+  classification: { type: String, default: 'normal_message' },
+  moderation_status: { type: String, default: 'allowed' },
+  review_status: { type: String, default: 'cleared' },
+  recommended_action: { type: String, default: 'allow' },
+  is_quarantined: { type: Boolean, default: false },
+  quarantine_reason: { type: String, default: null },
+  user_reports: { type: Number, default: 0 },
+  is_flagged: { type: Boolean, default: false },
   // read receipts: array of { user_id, read_at }
   read_by: { type: Array, default: [] },
 });

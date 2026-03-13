@@ -17,14 +17,19 @@ const Message = require('./models/message');
 const ModerationAction = require('./models/moderation_action');
 const Annotation = require('./models/annotation');
 const Conversation = require('./models/conversation');
+const ModerationAlert = require('./models/moderation_alert');
+const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 
 const app = express();
 
 // CORS configuration for production and development
 const allowedOrigins = [
   'http://localhost:8080',
+  'http://127.0.0.1:8080',
   'http://localhost:5173',
+  'http://127.0.0.1:5173',
   'http://localhost:3000',
+  'http://127.0.0.1:3000',
   'https://safe-chat-ai.netlify.app',
   process.env.FRONTEND_URL,
 ].filter(Boolean);
@@ -112,6 +117,20 @@ const authMiddleware = async (req, res, next) => {
   }
 };
 
+const requireRoles = (...allowedRoles) => async (req, res, next) => {
+  try {
+    const profile = await Profile.findOne({ user_id: req.user.id }).lean();
+    const roles = profile?.roles || ['user'];
+    if (!roles.some((role) => allowedRoles.includes(role))) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    req.profile = profile;
+    next();
+  } catch (err) {
+    return res.status(500).json({ error: 'role_lookup_failed' });
+  }
+};
+
 // Create HTTP server and Socket.IO server for realtime
 const server = http.createServer(app);
 const io = new IOServer(server, {
@@ -138,6 +157,193 @@ const io = new IOServer(server, {
 // Track online users and typing status
 if (!global.onlineUsers) global.onlineUsers = {};
 if (!global.typingUsers) global.typingUsers = {}; // { conversationId: { userId: timestamp } }
+
+const STAFF_ROLES = ['moderator', 'admin'];
+
+const uniqueStrings = (values) => [...new Set((values || []).filter(Boolean))];
+
+const toClientMessage = (message, profile) => ({
+  ...(message.toObject ? message.toObject() : message),
+  profiles: profile || { username: 'Unknown' },
+});
+
+async function resolveConversationIdForMessage(senderId, conversationId, recipientId) {
+  let convoId = conversationId || null;
+  if (convoId) {
+    const conv = await Conversation.findOne({ id: convoId }).lean();
+    if (!conv) return { error: 'conversation_not_found' };
+    if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(senderId)) {
+      return { error: 'forbidden' };
+    }
+    return { conversationId: convoId };
+  }
+
+  if (!recipientId) return { conversationId: null };
+
+  const ids = [senderId, recipientId].sort();
+  let convo = await Conversation.findOne({ participant_ids: ids }).lean();
+  if (!convo) {
+    convo = await Conversation.create({
+      id: uuidv4(),
+      participant_ids: ids,
+      created_at: new Date().toISOString(),
+      last_message_at: new Date().toISOString(),
+    });
+  } else {
+    await Conversation.findOneAndUpdate({ id: convo.id }, { last_message_at: new Date().toISOString() });
+  }
+  return { conversationId: convo.id };
+}
+
+async function collectAlertRecipients(senderProfile, senderId, notifyGuardian) {
+  const staffProfiles = await Profile.find({
+    user_id: { $ne: senderId },
+    roles: { $in: STAFF_ROLES },
+  }).lean();
+
+  const recipientIds = uniqueStrings(staffProfiles.map((profile) => profile.user_id));
+  const recipientRoles = uniqueStrings(staffProfiles.flatMap((profile) => (profile.roles || []).filter((role) => STAFF_ROLES.includes(role))));
+
+  if (notifyGuardian && senderProfile?.guardian_user_id) {
+    recipientIds.push(senderProfile.guardian_user_id);
+    recipientRoles.push('guardian');
+  }
+
+  return {
+    recipient_ids: uniqueStrings(recipientIds),
+    recipient_roles: uniqueStrings(recipientRoles),
+  };
+}
+
+async function createModerationAlertForMessage(message, analysis, decision, senderProfile, source = 'system') {
+  if (!decision.should_alert) return null;
+
+  const recipients = await collectAlertRecipients(senderProfile, message.user_id, decision.notify_guardian);
+  const alert = await ModerationAlert.create({
+    id: uuidv4(),
+    message_id: message.id,
+    conversation_id: message.conversation_id || null,
+    user_id: message.user_id,
+    severity: analysis.severity,
+    abuse_type: analysis.abuse_type,
+    abuse_score: analysis.abuse_score,
+    classification: decision.classification,
+    recommended_action: decision.recommended_action,
+    review_status: decision.review_status,
+    status: 'open',
+    is_quarantined: decision.is_quarantined,
+    notify_guardian: decision.notify_guardian,
+    recipient_ids: recipients.recipient_ids,
+    recipient_roles: recipients.recipient_roles,
+    content_preview: message.content ? String(message.content).slice(0, 280) : (message.file_name ? `[Attachment] ${message.file_name}` : '(encrypted message)'),
+    category_hits: analysis.category_hits || {},
+    emotions: analysis.emotions || [],
+    source,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+
+  for (const recipientId of alert.recipient_ids || []) {
+    io.to(`user:${recipientId}`).emit('moderation_alert', { data: alert.toObject ? alert.toObject() : alert });
+  }
+
+  return alert;
+}
+
+async function persistModeratedMessage({ senderId, payload, conversationId, recipientId, source = 'system' }) {
+  const analysis = payload.content
+    ? await analyzeText(payload.content)
+    : analysisFromClientPayload(payload);
+  const decision = deriveModerationDecision(analysis);
+
+  const message = await Message.create({
+    id: uuidv4(),
+    client_temp_id: payload.client_temp_id || null,
+    content: payload.content || null,
+    ciphertext: payload.ciphertext || null,
+    nonce: payload.nonce || null,
+    sender_pubkey: payload.sender_pubkey || null,
+    file_url: payload.file_url || null,
+    file_name: payload.file_name || null,
+    file_size: payload.file_size || null,
+    file_type: payload.file_type || null,
+    user_id: senderId,
+    recipient_id: recipientId || null,
+    conversation_id: conversationId || null,
+    created_at: new Date().toISOString(),
+    is_abusive: analysis.is_abusive,
+    abuse_score: analysis.abuse_score,
+    abuse_type: analysis.abuse_type,
+    severity: analysis.severity,
+    emotions: analysis.emotions,
+    category_hits: analysis.category_hits,
+    analysis_source: analysis.analysis_source,
+    analysis_version: 'moderation-v2',
+    classification: decision.classification,
+    moderation_status: decision.moderation_status,
+    review_status: decision.review_status,
+    recommended_action: decision.recommended_action,
+    is_quarantined: decision.is_quarantined,
+    quarantine_reason: decision.quarantine_reason,
+  });
+
+  const senderProfile = await Profile.findOne({ user_id: message.user_id }).lean();
+  const payloadOut = toClientMessage(message, senderProfile);
+  const alert = await createModerationAlertForMessage(payloadOut, analysis, decision, senderProfile, source);
+
+  return { message, payloadOut, analysis, decision, alert, senderProfile };
+}
+
+async function emitMessageDelivery({ senderSocket, senderId, recipientId, conversationId, payloadOut, senderProfile, decision }) {
+  if (decision.is_quarantined) {
+    if (senderSocket) {
+      senderSocket.emit('message_blocked', {
+        success: false,
+        data: payloadOut,
+        client_temp_id: payloadOut.client_temp_id || null,
+        reason: payloadOut.quarantine_reason || 'Message held for moderator review.',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return;
+  }
+
+  if (conversationId) {
+    io.to(`conversation:${conversationId}`).emit('message', payloadOut);
+
+    const conv = await Conversation.findOne({ id: conversationId }).lean();
+    if (conv && conv.participant_ids) {
+      for (const participantId of conv.participant_ids) {
+        if (participantId !== senderId && (!global.onlineUsers[participantId] || global.onlineUsers[participantId] === 0)) {
+          io.to(`user:${participantId}`).emit('new_message_notification', {
+            conversation_id: conversationId,
+            message: payloadOut,
+            sender: senderProfile || { username: 'Unknown' },
+          });
+        }
+      }
+    }
+  } else if (recipientId) {
+    io.to(`user:${recipientId}`).emit('message', payloadOut);
+    if (!global.onlineUsers[recipientId] || global.onlineUsers[recipientId] === 0) {
+      io.to(`user:${recipientId}`).emit('new_message_notification', {
+        message: payloadOut,
+        sender: senderProfile || { username: 'Unknown' },
+      });
+    }
+  } else {
+    io.to('global').emit('message', payloadOut);
+  }
+
+  if (senderSocket) {
+    senderSocket.emit('message_sent', {
+      success: true,
+      data: payloadOut,
+      client_temp_id: payloadOut.client_temp_id || null,
+      timestamp: new Date().toISOString(),
+    });
+  }
+}
 
 io.use((socket, next) => {
   // Authenticate socket connections using JWT passed in auth token
@@ -213,59 +419,21 @@ io.on('connection', (socket) => {
   socket.on('send_message', async (payload) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
-      const { conversation_id, recipient_id, content, is_abusive, abuse_score, abuse_type, severity, emotions, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type } = payload || {};
-      let convoId = conversation_id || null;
-      if (convoId) {
-        // verify sender is a participant of the provided conversation
-        const convCheck = await Conversation.findOne({ id: convoId }).lean();
-        if (!convCheck) return socket.emit('error', { error: 'conversation_not_found', client_temp_id });
-        if (!Array.isArray(convCheck.participant_ids) || !convCheck.participant_ids.includes(socket.userId)) return socket.emit('error', { error: 'forbidden', client_temp_id });
-      }
-      if (!convoId && recipient_id) {
-        const ids = [socket.userId, recipient_id].sort();
-        let convo = await Conversation.findOne({ participant_ids: ids }).lean();
-        if (!convo) {
-          convo = await Conversation.create({ id: uuidv4(), participant_ids: ids, created_at: new Date().toISOString(), last_message_at: new Date().toISOString() });
-        } else {
-          await Conversation.findOneAndUpdate({ id: convo.id }, { last_message_at: new Date().toISOString() });
-        }
-        convoId = convo.id;
-      }
+      const { conversation_id, recipient_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type } = payload || {};
+      const resolved = await resolveConversationIdForMessage(socket.userId, conversation_id, recipient_id);
+      if (resolved.error) return socket.emit('error', { error: resolved.error, client_temp_id });
+      const convoId = resolved.conversationId;
 
       // Allow either E2EE encrypted payload or plaintext 'content' (server will store plaintext only if provided)
       if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) {
         return socket.emit('error', { error: 'missing_encrypted_payload_or_content', client_temp_id });
       }
-
-      // accept client-side analysis metadata (client-side moderation) when provided
-      const msgData = {
-        id: uuidv4(),
-        client_temp_id: client_temp_id || null,
-        // if client provided plaintext content we store it; otherwise keep null to honor E2EE
-        content: content || null,
-        ciphertext: ciphertext || null,
-        nonce: nonce || null,
-        sender_pubkey: sender_pubkey || null,
-        file_url: file_url || null,
-        file_name: file_name || null,
-        file_size: file_size || null,
-        file_type: file_type || null,
-        user_id: socket.userId,
-        recipient_id: recipient_id || null,
-        conversation_id: convoId,
-        created_at: new Date().toISOString(),
-        is_abusive: !!is_abusive,
-        abuse_score: typeof abuse_score === 'number' ? abuse_score : 0,
-        abuse_type: abuse_type || null,
-        severity: severity || 'safe',
-        emotions: Array.isArray(emotions) ? emotions : []
-      };
-
-      const message = await Message.create(msgData);
-
-      // populate profile
-      const profile = await Profile.findOne({ user_id: message.user_id }).lean();
-      const payloadOut = { ...message.toObject ? message.toObject() : message, profiles: profile || { username: 'Unknown' } };
+      const { payloadOut, decision, senderProfile } = await persistModeratedMessage({
+        senderId: socket.userId,
+        payload,
+        conversationId: convoId,
+        recipientId: recipient_id || null,
+      });
 
       // Clear typing indicator for this user in this conversation
       if (convoId && global.typingUsers[convoId] && global.typingUsers[convoId][socket.userId]) {
@@ -276,42 +444,14 @@ io.on('connection', (socket) => {
         });
       }
 
-      if (convoId) {
-        io.to(`conversation:${convoId}`).emit('message', payloadOut);
-        
-        // Send notification to offline participants
-        const conv = await Conversation.findOne({ id: convoId }).lean();
-        if (conv && conv.participant_ids) {
-          for (const participantId of conv.participant_ids) {
-            if (participantId !== socket.userId && (!global.onlineUsers[participantId] || global.onlineUsers[participantId] === 0)) {
-              // Could trigger push notification here
-              io.to(`user:${participantId}`).emit('new_message_notification', {
-                conversation_id: convoId,
-                message: payloadOut,
-                sender: profile || { username: 'Unknown' }
-              });
-            }
-          }
-        }
-      } else if (recipient_id) {
-        io.to(`user:${recipient_id}`).emit('message', payloadOut);
-        // Notification for offline recipient
-        if (!global.onlineUsers[recipient_id] || global.onlineUsers[recipient_id] === 0) {
-          io.to(`user:${recipient_id}`).emit('new_message_notification', {
-            message: payloadOut,
-            sender: profile || { username: 'Unknown' }
-          });
-        }
-      } else {
-        io.to('global').emit('message', payloadOut);
-      }
-
-      // Acknowledge to sender with mapping to client_temp_id so frontend can reconcile optimistic UI
-      socket.emit('message_sent', { 
-        success: true,
-        data: payloadOut, 
-        client_temp_id: message.client_temp_id || null,
-        timestamp: new Date().toISOString()
+      await emitMessageDelivery({
+        senderSocket: socket,
+        senderId: socket.userId,
+        recipientId: recipient_id || null,
+        conversationId: convoId,
+        payloadOut,
+        senderProfile,
+        decision,
       });
     } catch (err) {
       console.error('send_message error', err);
@@ -673,9 +813,9 @@ app.get('/api/admin/has_role', async (req, res) => {
 
 // Message-specific routes MUST come before general /api/messages routes
 // Flagged messages endpoint (for moderators)
-app.get('/api/messages/flagged', authMiddleware, async (req, res) => {
+app.get('/api/messages/flagged', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
   try {
-    const docs = await Message.find({ is_abusive: true }).sort({ created_at: -1 }).limit(100).lean();
+    const docs = await Message.find({ $or: [{ is_abusive: true }, { is_quarantined: true }, { review_status: { $ne: 'cleared' } }] }).sort({ created_at: -1 }).limit(100).lean();
     const userIds = docs.map(d => d.user_id);
     const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
     const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
@@ -686,8 +826,8 @@ app.get('/api/messages/flagged', authMiddleware, async (req, res) => {
   }
 });
 
-// Dashboard endpoint - returns all messages for moderators/admins
-app.get('/api/messages/dashboard', authMiddleware, async (req, res) => {
+// Dashboard endpoint - returns all messages for all authenticated users
+app.get('/api/messages/dashboard', authMiddleware, requireRoles('user', 'moderator', 'admin'), async (req, res) => {
   try {
     const docs = await Message.find({}).sort({ created_at: -1 }).limit(500).lean();
     const userIds = [...new Set(docs.map(d => d.user_id))];
@@ -701,10 +841,10 @@ app.get('/api/messages/dashboard', authMiddleware, async (req, res) => {
 });
 
 // Manual flag/unflag message endpoint
-app.patch('/api/messages/:id/flag', authMiddleware, async (req, res) => {
+app.patch('/api/messages/:id/flag', authMiddleware, requireRoles('user', 'moderator', 'admin'), async (req, res) => {
   try {
     const { id } = req.params;
-    const { is_abusive, severity, abuse_type, abuse_score } = req.body;
+    const { is_abusive, is_flagged, severity, abuse_type, abuse_score } = req.body;
     
     const message = await Message.findOne({ id });
     if (!message) {
@@ -715,12 +855,120 @@ app.patch('/api/messages/:id/flag', authMiddleware, async (req, res) => {
     message.severity = severity || message.severity;
     message.abuse_type = abuse_type || message.abuse_type;
     message.abuse_score = abuse_score !== undefined ? abuse_score : message.abuse_score;
+    const effectiveFlag = is_flagged !== undefined ? !!is_flagged : !!message.is_abusive;
+    message.is_flagged = effectiveFlag;
+    message.review_status = effectiveFlag ? 'pending_review' : 'cleared';
+    message.moderation_status = effectiveFlag ? 'flagged' : 'allowed';
     
     await message.save();
     res.json({ data: message });
   } catch (err) {
     console.error('Flag update error:', err);
     res.status(500).json({ error: 'Failed to update message flag' });
+  }
+});
+
+app.post('/api/messages/:id/flag', authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const message = await Message.findOne({ id });
+    if (!message) {
+      return res.status(404).json({ error: 'Message not found' });
+    }
+
+    message.user_reports = (message.user_reports || 0) + 1;
+    message.is_flagged = true;
+    message.review_status = 'pending_review';
+    message.moderation_status = 'flagged';
+    if (!message.is_abusive) {
+      message.severity = message.severity === 'safe' ? 'low' : message.severity;
+    }
+    await message.save();
+
+    const senderProfile = await Profile.findOne({ user_id: message.user_id }).lean();
+    const clientMessage = toClientMessage(message, senderProfile);
+    const analysis = {
+      is_abusive: message.is_abusive,
+      abuse_score: message.abuse_score,
+      abuse_type: message.abuse_type,
+      severity: message.severity,
+      emotions: message.emotions,
+      category_hits: message.category_hits,
+    };
+    const decision = deriveModerationDecision(analysisFromClientPayload({
+      ...analysis,
+      content: message.content,
+      category_hits: message.category_hits,
+    }));
+
+    await createModerationAlertForMessage(clientMessage, analysis, {
+      ...decision,
+      should_alert: true,
+      review_status: 'pending_review',
+      recommended_action: 'review_user_report',
+      is_quarantined: message.is_quarantined,
+      notify_guardian: decision.notify_guardian,
+    }, senderProfile, 'user_report');
+
+    res.json({ ok: true, data: clientMessage });
+  } catch (err) {
+    console.error('User flag error:', err);
+    res.status(500).json({ error: 'Failed to flag message' });
+  }
+});
+
+app.get('/api/moderation/alerts', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
+  try {
+    const docs = await ModerationAlert.find({}).sort({ created_at: -1 }).limit(200).lean();
+    res.json({ data: docs });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch moderation alerts' });
+  }
+});
+
+app.patch('/api/moderation/alerts/:id', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body || {};
+    const alert = await ModerationAlert.findOne({ id });
+    if (!alert) return res.status(404).json({ error: 'Alert not found' });
+
+    alert.status = status || alert.status;
+    alert.updated_at = new Date().toISOString();
+    if (status === 'resolved' || status === 'dismissed') {
+      alert.resolved_by = req.user.id;
+      alert.resolved_at = new Date().toISOString();
+    }
+    await alert.save();
+    res.json({ data: alert });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update moderation alert' });
+  }
+});
+
+app.get('/api/moderation/stats', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
+  try {
+    const [totalMessages, flaggedMessages, quarantinedMessages, openAlerts, resolvedAlerts, severeAlerts] = await Promise.all([
+      Message.countDocuments({}),
+      Message.countDocuments({ $or: [{ is_abusive: true }, { review_status: { $ne: 'cleared' } }] }),
+      Message.countDocuments({ is_quarantined: true }),
+      ModerationAlert.countDocuments({ status: 'open' }),
+      ModerationAlert.countDocuments({ status: 'resolved' }),
+      ModerationAlert.countDocuments({ classification: 'severe_cyberbullying' }),
+    ]);
+
+    res.json({
+      data: {
+        total_messages: totalMessages,
+        flagged_messages: flaggedMessages,
+        quarantined_messages: quarantinedMessages,
+        open_alerts: openAlerts,
+        resolved_alerts: resolvedAlerts,
+        severe_cyberbullying_alerts: severeAlerts,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch moderation stats' });
   }
 });
 
@@ -768,52 +1016,29 @@ app.get('/api/messages', authMiddleware, async (req, res) => {
 
 app.post('/api/messages', authMiddleware, async (req, res) => {
   // Accept either encrypted payload (ciphertext, nonce, sender_pubkey) or plaintext 'content'
-  const { content, ciphertext, nonce, sender_pubkey, is_abusive, abuse_score, abuse_type, severity, emotions, client_temp_id } = req.body || {};
+  const { content, ciphertext, nonce, sender_pubkey } = req.body || {};
   // optional recipient or conversation
   const { recipient_id, conversation_id } = req.body || {};
-  let convoId = conversation_id || null;
-  if (!convoId && recipient_id) {
-    // find or create conversation between the two users
-    const ids = [req.user.id, recipient_id].sort();
-    let convo = await Conversation.findOne({ participant_ids: ids }).lean();
-    if (!convo) {
-      convo = await Conversation.create({ id: uuidv4(), participant_ids: ids, created_at: new Date().toISOString(), last_message_at: new Date().toISOString() });
-    } else {
-      await Conversation.findOneAndUpdate({ id: convo.id }, { last_message_at: new Date().toISOString() });
-    }
-    convoId = convo.id;
-  }
+  const resolved = await resolveConversationIdForMessage(req.user.id, conversation_id, recipient_id);
+  if (resolved.error) return res.status(resolved.error === 'conversation_not_found' ? 404 : 403).json({ error: resolved.error });
+  const convoId = resolved.conversationId;
   if (!content && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
-  const messagePayload = {
-    id: uuidv4(),
-    client_temp_id: client_temp_id || null,
-    content: content || null,
-    ciphertext: ciphertext || null,
-    nonce: nonce || null,
-    sender_pubkey: sender_pubkey || null,
-    user_id: req.user.id,
-    recipient_id: recipient_id || null,
-    conversation_id: convoId,
-    created_at: new Date().toISOString(),
-    is_abusive: !!is_abusive,
-    abuse_score: typeof abuse_score === 'number' ? abuse_score : 0,
-    abuse_type: abuse_type || null,
-    severity: severity || 'safe',
-    emotions: Array.isArray(emotions) ? emotions : []
-  };
-  const message = await Message.create(messagePayload);
-
-  // populate profile for emitter
-  const profile = await Profile.findOne({ user_id: message.user_id }).lean();
-  const payload = { ...message.toObject ? message.toObject() : message, profiles: profile || { username: 'Unknown' } };
-
-  // emit to conversation room or global
-  if (convoId) {
-    io.to(`conversation:${convoId}`).emit('message', payload);
-  } else {
-    io.to('global').emit('message', payload);
-  }
-  res.json({ data: message, client_temp_id: message.client_temp_id || null });
+  const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
+    senderId: req.user.id,
+    payload: req.body || {},
+    conversationId: convoId,
+    recipientId: recipient_id || null,
+  });
+  await emitMessageDelivery({
+    senderSocket: null,
+    senderId: req.user.id,
+    recipientId: recipient_id || null,
+    conversationId: convoId,
+    payloadOut,
+    senderProfile,
+    decision,
+  });
+  res.json({ data: message, blocked: decision.is_quarantined, client_temp_id: message.client_temp_id || null });
 });
 
 // conversations
@@ -893,35 +1118,30 @@ app.delete('/api/conversations/:id/messages', authMiddleware, async (req, res) =
 app.post('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
   const convId = req.params.id;
   // Expect encrypted payload
-  const { content, ciphertext, nonce, sender_pubkey, is_abusive, abuse_score, abuse_type, severity, emotions, client_temp_id } = req.body || {};
+  const { content, ciphertext, nonce, sender_pubkey } = req.body || {};
   // verify membership
   const conv = await Conversation.findOne({ id: convId }).lean();
   if (!conv) return res.status(404).json({ error: 'conversation not found' });
   if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(req.user.id)) return res.status(403).json({ error: 'forbidden' });
   if (!content && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
-  const messagePayload = {
-    id: uuidv4(),
-    client_temp_id: client_temp_id || null,
-    content: content || null,
-    ciphertext: ciphertext || null,
-    nonce: nonce || null,
-    sender_pubkey: sender_pubkey || null,
-    user_id: req.user.id,
-    conversation_id: convId,
-    created_at: new Date().toISOString(),
-    is_abusive: !!is_abusive,
-    abuse_score: typeof abuse_score === 'number' ? abuse_score : 0,
-    abuse_type: abuse_type || null,
-    severity: severity || 'safe',
-    emotions: Array.isArray(emotions) ? emotions : []
-  };
-  const message = await Message.create(messagePayload);
+  const recipientId = (conv.participant_ids || []).find((participantId) => participantId !== req.user.id) || null;
+  const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
+    senderId: req.user.id,
+    payload: req.body || {},
+    conversationId: convId,
+    recipientId,
+  });
   await Conversation.findOneAndUpdate({ id: convId }, { last_message_at: new Date().toISOString() });
-  // attach profile and emit to conversation room
-  const profile = await Profile.findOne({ user_id: message.user_id }).lean();
-  const payload = { ...message.toObject ? message.toObject() : message, profiles: profile || { username: 'Unknown' } };
-  io.to(`conversation:${convId}`).emit('message', payload);
-  res.json({ data: message });
+  await emitMessageDelivery({
+    senderSocket: null,
+    senderId: req.user.id,
+    recipientId,
+    conversationId: convId,
+    payloadOut,
+    senderProfile,
+    decision,
+  });
+  res.json({ data: message, blocked: decision.is_quarantined });
 });
 
 // Search users / profiles by username
@@ -977,119 +1197,9 @@ app.get('/api/annotations', async (req, res) => {
 app.post('/api/analyze', async (req, res) => {
   const { text } = req.body || {};
   if (!text) return res.status(400).json({ error: 'missing text' });
-
-  // ── 1. Try local ML inference server first ──────────────────────────────────
-  const ML_SERVER = process.env.ML_SERVER_URL || 'http://localhost:8001';
-  try {
-    const mlRes = await fetch(`${ML_SERVER}/predict`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: AbortSignal.timeout(3000),
-    });
-    if (mlRes.ok) {
-      const mlJson = await mlRes.json();
-      if (mlJson?.ok && mlJson?.result) {
-        const r = mlJson.result;
-        return res.json({
-          data: {
-            is_abusive: !!r.is_abusive,
-            abuse_score: r.abuse_score ?? 0,
-            abuse_type: r.abuse_type ?? null,
-            severity: r.severity ?? 'safe',
-            emotions: [],           // inference server doesn't produce emotions
-            category_hits: r.category_hits ?? {},
-          },
-        });
-      }
-    }
-  } catch (_) { /* inference server not running – fall through */ }
-
-  // ── 2. Try Hugging Face Inference API if token provided ─────────────────────
-  const HF_TOKEN = process.env.HF_API_TOKEN;
-  const HF_MODEL = process.env.HF_MODEL || 'unitary/toxic-bert';
-  try {
-    if (HF_TOKEN) {
-      const hfRes = await fetch(`https://api-inference.huggingface.co/models/${HF_MODEL}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${HF_TOKEN}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ inputs: text }),
-        signal: AbortSignal.timeout(5000),
-      });
-      const hfJson = await hfRes.json();
-      const out = { raw: hfJson };
-      let abuse_score = 0;
-      if (Array.isArray(hfJson)) {
-        const toxicItem = hfJson.find(item => /toxic|abusive|hate|offensive/i.test(item?.label ?? ''));
-        if (toxicItem) abuse_score = toxicItem.score;
-        out.is_abusive = abuse_score > 0.45;
-      } else if (hfJson.label) {
-        out.is_abusive = /toxic|abusive|hate|offensive/i.test(hfJson.label);
-        abuse_score = hfJson.score ?? (out.is_abusive ? 0.8 : 0.1);
-      }
-      out.abuse_score = abuse_score;
-      out.severity = abuse_score > 0.75 ? 'high' : abuse_score > 0.55 ? 'medium' : abuse_score > 0.35 ? 'low' : 'safe';
-      return res.json({ data: out });
-    }
-  } catch (err) {
-    console.warn('HF inference failed:', err.message || err);
-  }
-
-  // ── 3. Expanded rule-based fallback ─────────────────────────────────────────
-  const textLc = text.toLowerCase();
-
-  const patternSets = {
-    threat:            ['kill yourself','kys','kill you','gonna kill','i will kill','lynch','murder','hang yourself','shoot you','die bitch','i hope you die','deserve to die'],
-    racial_slur:       ['wetback','spic','chink','gook','towelhead','sand nigger','negro','cracker','white trash'],
-    hate_speech:       ['muzzie','muzzies','islamist','kaffir','jihadist','terrorist','nazi','subhuman','savages','vermin','filth','scum','deport all'],
-    sexual_harassment: ['rape','rapist','sexual assault','grope','pedo','predator'],
-    misogyny:          ['whore','slut','skank','thot','slag','send nudes'],
-    homophobia:        ['faggot','fag','dyke','tranny'],
-    ableism:           ['retard','retarded','spaz','spastic'],
-    profanity:         ['fuck you','piece of shit','asshole','bastard','bitch','cunt','shit head','motherfucker'],
-    mild:              ['hate','stupid','idiot','moron','dumb','loser','pathetic','worthless','trash','garbage','shut up','annoying'],
-  };
-
-  const weights = { threat:1.0, racial_slur:0.85, hate_speech:0.80, sexual_harassment:0.85, misogyny:0.75, homophobia:0.75, ableism:0.65, profanity:0.60, mild:0.25 };
-  const abuseLabelMap = { threat:'Violent Threat', racial_slur:'Racial Slur', hate_speech:'Hate Speech', sexual_harassment:'Sexual Harassment', misogyny:'Misogyny / Sexism', homophobia:'Homophobic Slur', ableism:'Ableist Language', profanity:'Profanity', mild:'Hostile Language' };
-
-  // n-word regex
-  const nWordHit = /\bn[i1][g9][g9][a@e3][rs]?\b/i.test(text);
-
-  let rawScore = 0;
-  const categoryHits = {};
-  for (const [cat, terms] of Object.entries(patternSets)) {
-    let hits = terms.filter(t => textLc.includes(t)).length;
-    if (cat === 'racial_slur' && nWordHit) hits += 2;
-    if (hits > 0) {
-      categoryHits[cat] = hits;
-      rawScore += hits * weights[cat];
-    }
-  }
-  // Also check standalone n-word
-  if (nWordHit && !categoryHits['racial_slur']) {
-    categoryHits['racial_slur'] = 2;
-    rawScore += 2 * weights['racial_slur'];
-  }
-
-  const abuse_score = Math.min(1, 1 - Math.exp(-rawScore * 1.3));
-
-  // Determine primary category (highest severity × hits)
-  const topCat = Object.entries(categoryHits).sort((a, b) => (b[1] * weights[b[0]]) - (a[1] * weights[a[0]]))[0]?.[0];
-  const is_abusive = abuse_score > 0.30 || !!topCat;
-  const abuse_type = is_abusive ? (abuseLabelMap[topCat] ?? 'Potentially Toxic') : null;
-  const severity = abuse_score > 0.75 ? 'high' : abuse_score > 0.55 ? 'medium' : abuse_score > 0.30 ? 'low' : 'safe';
-
-  const emotionsMap = { anger:['angry','rage','furious','mad','hate'], joy:['happy','joy','glad','pleased'], sadness:['sad','unhappy','depressed','sorrow'], fear:['afraid','scared','fear','terrified'], disgust:['disgust','disgusted','gross','revolting'] };
-  const emotions = [];
-  for (const [emo, kws] of Object.entries(emotionsMap)) {
-    if (kws.some(k => textLc.includes(k))) emotions.push({ label: emo, score: 0.7 });
-  }
-
-  res.json({ data: { is_abusive, abuse_score: Math.round(abuse_score * 1000) / 1000, abuse_type, severity, emotions, category_hits: categoryHits } });
+  const analysis = await analyzeText(text);
+  const decision = deriveModerationDecision(analysis);
+  res.json({ data: { ...analysis, classification: decision.classification, recommended_action: decision.recommended_action, is_quarantined: decision.is_quarantined } });
 });
 
 // Export dataset (messages + annotations) for offline training

@@ -128,6 +128,46 @@ def load_aggression(path: str, clean_cap: int = 30_000) -> pd.DataFrame:
     return df[["text", "label", "source"]]
 
 
+def load_extra_binary_csv(path: str) -> pd.DataFrame:
+    """
+    Load additional CSV datasets with flexible schemas.
+    Supported label columns (priority):
+      - oh_label (already binary)
+      - class/label/labels (numeric)
+      - Annotation/annotation (string; 'none'/'clean' -> 0, others -> 1)
+    """
+    df = pd.read_csv(path, low_memory=False)
+    tc = _pick(df, ["Text", "text", "tweet", "comment", "Comment"])
+
+    if "oh_label" in df.columns:
+        label_col = "oh_label"
+        label_series = pd.to_numeric(df[label_col], errors="coerce")
+    elif any(c in df.columns for c in ["class", "label", "labels"]):
+        label_col = _pick(df, ["class", "label", "labels"])
+        label_series = pd.to_numeric(df[label_col], errors="coerce")
+        # Common 3-class mapping: 0=hate, 1=offensive, 2=clean
+        uniq = set(pd.Series(label_series).dropna().astype(int).unique().tolist())
+        if uniq.issubset({0, 1, 2}):
+            label_series = label_series.map({0: 1, 1: 1, 2: 0})
+    elif any(c in df.columns for c in ["Annotation", "annotation"]):
+        label_col = _pick(df, ["Annotation", "annotation"])
+        norm = df[label_col].astype(str).str.strip().str.lower()
+        label_series = (~norm.isin(["none", "clean", "normal", "neutral", "non-toxic", "nontoxic"])) * 1
+    else:
+        raise ValueError(f"No supported label column found in {path}")
+
+    out = pd.DataFrame({
+        "text": df[tc].astype(str),
+        "label": pd.to_numeric(label_series, errors="coerce"),
+    })
+    out = out.dropna(subset=["text", "label"])
+    out["text"] = out["text"].astype(str).str.strip()
+    out["label"] = out["label"].astype(int)
+    out = out[out["label"].isin([0, 1])]
+    out["source"] = os.path.basename(path)
+    return out[["text", "label", "source"]]
+
+
 def merge(frames: list) -> pd.DataFrame:
     df = pd.concat(frames, ignore_index=True)
     df["text"] = df["text"].astype(str).str.strip()
@@ -136,6 +176,111 @@ def merge(frames: list) -> pd.DataFrame:
     df = df.dropna(subset=["text", "label"])
     df["label"] = df["label"].astype(int)
     return df.reset_index(drop=True)
+
+
+def _coerce_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not pd.isna(value):
+        return bool(int(value))
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "y", "toxic", "abusive", "flagged"}:
+            return True
+        if normalized in {"false", "0", "no", "n", "safe", "clean", "normal"}:
+            return False
+    return None
+
+
+def _label_from_annotation(labels):
+    if not isinstance(labels, dict):
+        return None
+
+    direct = _coerce_bool(labels.get("is_abusive"))
+    if direct is not None:
+        return int(direct)
+
+    severity = str(labels.get("severity") or "").strip().lower()
+    if severity in {"low", "medium", "high"}:
+        return 1
+    if severity == "safe":
+        return 0
+
+    classification = str(labels.get("classification") or labels.get("class") or "").strip().lower()
+    if classification in {"severe_cyberbullying", "harassment", "offensive_language", "cyberbullying"}:
+        return 1
+    if classification in {"normal_message", "normal", "safe"}:
+        return 0
+
+    toxic_labels = labels.get("toxic")
+    toxic_value = _coerce_bool(toxic_labels)
+    if toxic_value is not None:
+        return int(toxic_value)
+
+    return None
+
+
+def load_project_export(path: str) -> pd.DataFrame:
+    with open(path, "r", encoding="utf-8") as fh:
+        payload = json.load(fh)
+
+    annotations_by_message = {}
+    standalone_rows = []
+    for annotation in payload.get("annotations", []):
+        message_id = annotation.get("message_id")
+        labels = annotation.get("labels") or {}
+        label = _label_from_annotation(labels)
+        if message_id:
+            annotations_by_message.setdefault(message_id, []).append(annotation)
+        elif label is not None and annotation.get("content"):
+            standalone_rows.append({
+                "text": str(annotation.get("content", "")).strip(),
+                "label": label,
+                "source": "project_annotations",
+            })
+
+    rows = []
+    for message in payload.get("messages", []):
+        text = str(message.get("content") or "").strip()
+        if len(text) < 4:
+            continue
+
+        label = None
+        for annotation in reversed(annotations_by_message.get(message.get("id"), [])):
+            label = _label_from_annotation(annotation.get("labels") or {})
+            if label is not None:
+                break
+
+        if label is None:
+            direct = _coerce_bool(message.get("is_abusive"))
+            label = int(direct) if direct is not None else None
+
+        if label is None:
+            severity = str(message.get("severity") or "").strip().lower()
+            if severity in {"low", "medium", "high"}:
+                label = 1
+            elif severity == "safe":
+                label = 0
+
+        if label is None:
+            continue
+
+        rows.append({
+            "text": text,
+            "label": int(label),
+            "source": "project_export",
+        })
+
+    df = pd.DataFrame(rows + standalone_rows)
+    if df.empty:
+        raise ValueError("No usable labeled rows found in project export")
+    df["text"] = df["text"].astype(str).str.strip()
+    df = df[df["text"].str.len() >= 4]
+    df["label"] = pd.to_numeric(df["label"], errors="coerce")
+    df = df.dropna(subset=["text", "label"])
+    df["label"] = df["label"].astype(int)
+    df = df[df["label"].isin([0, 1])]
+    return df[["text", "label", "source"]]
 
 
 # ── Feature engineering extras ───────────────────────────────────────────────
@@ -216,12 +361,19 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--data_dir",           default="backend/ml/datasets")
     p.add_argument("--output_dir",         default="backend/ml/models/toxicity-v2")
+    p.add_argument("--project_export",     default=None, help="JSON export generated by /api/export-dataset for project-specific fine-tuning")
     p.add_argument("--aggression_cap",     type=int, default=30_000)
     p.add_argument("--val_split",          type=float, default=0.10)
     p.add_argument("--threshold",          type=float, default=0.45)
     p.add_argument("--skip_combined",      action="store_true")
     p.add_argument("--skip_davidson",      action="store_true")
     p.add_argument("--skip_aggression",    action="store_true")
+    p.add_argument(
+        "--extra_csv",
+        nargs="*",
+        default=[],
+        help="Optional extra CSV datasets to include (space-separated paths)",
+    )
     return p.parse_args()
 
 
@@ -235,6 +387,7 @@ def main():
     log.info("=" * 58)
 
     frames = []
+    loaded_sources = []
     sources = [
         ("3DatasetsCombined.csv",        load_combined,                    args.skip_combined),
         ("labeled_data.csv",             load_davidson,                    args.skip_davidson),
@@ -253,6 +406,33 @@ def main():
         log.info("[OK] %-38s  rows=%d  toxic=%d (%.1f%%)",
                  fname, len(df), toxic, 100 * toxic / max(len(df), 1))
         frames.append(df)
+        loaded_sources.append(fname)
+
+    for extra_path in args.extra_csv:
+        if not os.path.isfile(extra_path):
+            log.warning("MISSING extra CSV: %s", extra_path)
+            continue
+        try:
+            df = load_extra_binary_csv(extra_path)
+            toxic = (df["label"] == 1).sum()
+            name = os.path.basename(extra_path)
+            log.info("[OK] %-38s  rows=%d  toxic=%d (%.1f%%)",
+                     name, len(df), toxic, 100 * toxic / max(len(df), 1))
+            frames.append(df)
+            loaded_sources.append(name)
+        except Exception as e:
+            log.warning("FAILED loading extra CSV %s: %s", extra_path, e)
+
+    if args.project_export:
+        if not os.path.isfile(args.project_export):
+            log.warning("MISSING project export: %s", args.project_export)
+        else:
+            df = load_project_export(args.project_export)
+            toxic = (df["label"] == 1).sum()
+            log.info("[OK] %-38s  rows=%d  toxic=%d (%.1f%%)",
+                     os.path.basename(args.project_export), len(df), toxic, 100 * toxic / max(len(df), 1))
+            frames.append(df)
+            loaded_sources.append(os.path.basename(args.project_export))
 
     if not frames:
         log.error("No datasets loaded. Exiting.")
@@ -331,7 +511,7 @@ def main():
         "num_labels":    2,
         "train_rows":    int(len(train_df)),
         "val_rows":      int(len(val_df)),
-        "datasets":      [f[0] for f in sources if not f[2]],
+        "datasets":      loaded_sources,
         "metrics":       metrics,
         "text_cleaning": True,
     }

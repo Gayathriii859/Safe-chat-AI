@@ -1,0 +1,38 @@
+{
+  "roc_auc": 0.9474,
+  "f1_toxic": 0.8591,
+  "f1_clean": 0.8915,
+  "f1_macro": 0.8753,
+  "confusion_matrix": [
+    [
+      5551,
+      698
+    ],
+    [
+      653,
+      4120
+    ]
+  ],
+  "per_source": {
+    "aggression": {
+      "rows": 4456,
+      "f1_toxic": 0.8141,
+      "f1_clean": 0.9145
+    },
+    "combined": {
+      "rows": 4774,
+      "f1_toxic": 0.9004,
+      "f1_clean": 0.8541
+    },
+    "twitter_parsed_dataset.csv": {
+      "rows": 1464,
+      "f1_toxic": 0.8028,
+      "f1_clean": 0.8979
+    },
+    "youtube_parsed_dataset.csv": {
+      "rows": 328,
+      "f1_toxic": 0.3853,
+      "f1_clean": 0.8775
+    }
+  }
+}

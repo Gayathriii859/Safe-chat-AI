@@ -8,6 +8,15 @@ const profileSchema = new mongoose.Schema({
   avatar_url: String,
   created_at: String,
   roles: { type: [String], default: ['user'] },
+  guardian_user_id: { type: String, default: null },
+  guardian_email: { type: String, default: null },
+  notification_preferences: {
+    type: Object,
+    default: {
+      alert_moderators: true,
+      alert_guardian: false,
+    },
+  },
 });
 
 module.exports = mongoose.model('Profile', profileSchema);

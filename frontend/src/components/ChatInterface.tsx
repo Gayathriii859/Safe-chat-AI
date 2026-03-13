@@ -26,6 +26,14 @@ interface Message {
   abuse_type?: string;
   severity: 'safe' | 'low' | 'medium' | 'high';
   emotions: Array<{ label: string; score: number }>;
+  classification?: string;
+  moderation_status?: string;
+  review_status?: string;
+  recommended_action?: string;
+  is_quarantined?: boolean;
+  quarantine_reason?: string | null;
+  is_flagged?: boolean;
+  user_reports?: number;
   read_by?: Array<{ user_id: string; read_at: string }>;
   ciphertext?: string;
   nonce?: string;
@@ -36,7 +44,7 @@ interface Message {
   };
   // optional client-side helpers
   client_temp_id?: string;
-  delivery?: 'sending' | 'delivered' | 'failed';
+  delivery?: 'sending' | 'delivered' | 'failed' | 'blocked';
   flagged?: boolean;
 }
 
@@ -639,6 +647,36 @@ export default function ChatInterface(): JSX.Element {
           });
         });
 
+        socketRef.current.on('message_blocked', (ack: any) => {
+          if (!ack) return;
+
+          const clientTempId = ack.client_temp_id || ack.clientTempId || (ack.data && ack.data.client_temp_id) || null;
+          const rawMessage = ack.data || ack.message || ack;
+          const msg = decryptIncoming(rawMessage);
+
+          setMessages((cur) => {
+            const idx = clientTempId
+              ? cur.findIndex((m) => m.client_temp_id === clientTempId || m.id === clientTempId)
+              : -1;
+
+            if (idx !== -1) {
+              const next = [...cur];
+              next[idx] = { ...msg, delivery: 'blocked' };
+              window.storage.saveMessage(next[idx]).catch(() => {});
+              return next;
+            }
+
+            window.storage.saveMessage({ ...msg, delivery: 'blocked' }).catch(() => {});
+            return [...cur, { ...msg, delivery: 'blocked' }];
+          });
+
+          toast({
+            title: 'Message held for review',
+            description: ack.reason || msg.quarantine_reason || 'This message was not delivered because it triggered severe safety checks.',
+            variant: 'destructive',
+          });
+        });
+
         // Handle presence updates
         socketRef.current.on('presence', (p: any) => {
           setOnlineUsers((cur) => ({ ...cur, [p.user_id]: !!p.online }));
@@ -696,6 +734,16 @@ export default function ChatInterface(): JSX.Element {
               duration: 5000
             });
           }
+        });
+
+        socketRef.current.on('moderation_alert', (event: any) => {
+          const alert = event?.data;
+          if (!alert) return;
+          toast({
+            title: 'Moderation alert',
+            description: alert.content_preview || 'A harmful message has been flagged for review.',
+            duration: 5000,
+          });
         });
 
         socketRef.current.on('connect', () => {
@@ -874,7 +922,22 @@ export default function ChatInterface(): JSX.Element {
         if (!res.ok) {
           toast({ title: 'Error', description: 'Failed to send message' });
         } else {
-          await fetchMessages();
+          const json = await res.json();
+          if (json?.blocked && json?.data) {
+            setMessages((cur) => cur.map((m) => (
+              m.client_temp_id === clientTempId || m.id === clientTempId
+                ? { ...json.data, delivery: 'blocked' }
+                : m
+            )));
+            await window.storage.saveMessage({ ...json.data, delivery: 'blocked' });
+            toast({
+              title: 'Message held for review',
+              description: json.data?.quarantine_reason || 'This message was not delivered because it triggered severe safety checks.',
+              variant: 'destructive',
+            });
+          } else {
+            await fetchMessages();
+          }
         }
       }
     } catch (err) {
@@ -1280,7 +1343,7 @@ export default function ChatInterface(): JSX.Element {
                             </div>
                             <p className="text-sm md:text-base text-foreground mb-2 md:mb-3 break-words leading-relaxed">{message.content}</p>
                             <div className="mt-2 flex flex-wrap gap-2">
-                              {!message.flagged && (
+                              {!(message.flagged || message.is_flagged || (message.user_reports || 0) > 0) && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -1297,8 +1360,17 @@ export default function ChatInterface(): JSX.Element {
                                         body: JSON.stringify({ reason: 'user_report' }),
                                       });
                                       if (res.ok) {
+                                        const json = await res.json();
                                         toast({ title: 'Flagged', description: 'Message sent to moderation' });
-                                        setMessages((cur) => cur.map((m) => (m.id === message.id ? { ...m, flagged: true } : m)));
+                                        setMessages((cur) => cur.map((m) => (m.id === message.id ? {
+                                          ...m,
+                                          ...(json?.data || {}),
+                                          flagged: true,
+                                          is_flagged: true,
+                                          moderation_status: 'flagged',
+                                          review_status: 'pending_review',
+                                          user_reports: (m.user_reports || 0) + 1,
+                                        } : m)));
                                       } else {
                                         toast({ title: 'Error', description: 'Could not flag message' });
                                       }
@@ -1312,12 +1384,17 @@ export default function ChatInterface(): JSX.Element {
                                   <span className="hidden sm:inline">Flag</span>
                                 </Button>
                               )}
-                              {message.flagged && (
+                              {(message.flagged || message.is_flagged || (message.user_reports || 0) > 0) && (
                                 <div className="text-xs text-muted-foreground px-2 py-1">Flagged</div>
                               )}
                             </div>
                             {message.delivery === 'sending' && (
                               <div className="text-xs text-muted-foreground mb-2">Sending…</div>
+                            )}
+                            {message.delivery === 'blocked' && (
+                              <div className="text-xs text-destructive mb-2">
+                                Blocked for review: {message.quarantine_reason || 'This message was not delivered.'}
+                              </div>
                             )}
                             {message.content === '(encrypted message)' && (
                               <div className="text-xs text-muted-foreground mt-1">

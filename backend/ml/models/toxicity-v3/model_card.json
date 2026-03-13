@@ -1,0 +1,59 @@
+{
+  "model_type": "sklearn-tfidf-logreg",
+  "threshold": 0.45,
+  "labels": {
+    "0": "clean",
+    "1": "toxic"
+  },
+  "num_labels": 2,
+  "train_rows": 99189,
+  "val_rows": 11022,
+  "datasets": [
+    "3DatasetsCombined.csv",
+    "labeled_data.csv",
+    "aggression_parsed_dataset.csv",
+    "youtube_parsed_dataset.csv",
+    "twitter_parsed_dataset.csv",
+    "twitter_sexism_parsed_dataset.csv",
+    "twitter_racism_parsed_dataset.csv"
+  ],
+  "metrics": {
+    "roc_auc": 0.9474,
+    "f1_toxic": 0.8591,
+    "f1_clean": 0.8915,
+    "f1_macro": 0.8753,
+    "confusion_matrix": [
+      [
+        5551,
+        698
+      ],
+      [
+        653,
+        4120
+      ]
+    ],
+    "per_source": {
+      "aggression": {
+        "rows": 4456,
+        "f1_toxic": 0.8141,
+        "f1_clean": 0.9145
+      },
+      "combined": {
+        "rows": 4774,
+        "f1_toxic": 0.9004,
+        "f1_clean": 0.8541
+      },
+      "twitter_parsed_dataset.csv": {
+        "rows": 1464,
+        "f1_toxic": 0.8028,
+        "f1_clean": 0.8979
+      },
+      "youtube_parsed_dataset.csv": {
+        "rows": 328,
+        "f1_toxic": 0.3853,
+        "f1_clean": 0.8775
+      }
+    }
+  },
+  "text_cleaning": true
+}
