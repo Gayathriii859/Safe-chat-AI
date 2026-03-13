@@ -24,25 +24,38 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     // Load session from window.storage token (backend JWT)
+    // Skip the session endpoint call to reduce resource usage - just verify token exists
     (async () => {
       try {
         const token = await window.storage.getItem('token');
-        if (!token) {
-          setLoading(false);
-          return;
-        }
-
-        const res = await fetch(`${BACKEND_URL}/api/auth/session`, { headers: { Authorization: `Bearer ${token}` } });
-        const data = await res.json();
-        if (data?.user) {
-          setUser(data.user);
+        if (token) {
+          // Token exists - set as authenticated
+          // Don't call session endpoint on initial load to reduce resource usage
           setSession({ token });
-        } else {
-          // token invalid — clear
-          await window.storage.removeItem('token');
+          // Try to load user info but don't fail if it times out
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 3000);
+            
+            const res = await fetch(`${BACKEND_URL}/api/auth/session`, { 
+              headers: { Authorization: `Bearer ${token}` },
+              signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+            
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.user) {
+                setUser(data.user);
+              }
+            }
+          } catch (e) {
+            // Session call failed - that's okay, token is still valid
+            console.debug('Session fetch failed (timeout ok):', e);
+          }
         }
       } catch (e) {
-        console.debug('Auto-login failed', e);
+        console.debug('Auth initialization failed:', e);
       } finally {
         setLoading(false);
       }

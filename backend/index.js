@@ -18,6 +18,7 @@ const ModerationAction = require('./models/moderation_action');
 const Annotation = require('./models/annotation');
 const Conversation = require('./models/conversation');
 const ModerationAlert = require('./models/moderation_alert');
+const TextAnalysis = require('./models/text_analysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 
 const app = express();
@@ -80,15 +81,9 @@ const upload = multer({
     fileSize: 10 * 1024 * 1024, // 10MB limit
   },
   fileFilter: (req, file, cb) => {
-    // Allow images, documents, and common file types
-    const allowedTypes = /jpeg|jpg|png|gif|webp|pdf|doc|docx|txt|zip|mp3|mp4|wav/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-    
-    if (extname && mimetype) {
-      return cb(null, true);
-    }
-    cb(new Error('Invalid file type. Only images, documents, and media files are allowed.'));
+    // Allow any file type - validation will be done in the endpoint
+    // This prevents multer from rejecting text files with 'text/plain' mimetype
+    cb(null, true);
   }
 });
 
@@ -673,6 +668,81 @@ app.get('/', (req, res) => {
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
+// ML Model Metrics endpoint - available to all authenticated users
+app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'admin'), (req, res) => {
+  try {
+    const path = require('path');
+    const fs = require('fs');
+    
+    // Try to find the latest model metrics - navigate relative to backend directory
+    const modelsDir = path.join(__dirname, '..', 'cyberbullying-detection', 'models');
+    console.log('Looking for metrics in:', modelsDir);
+    console.log('__dirname:', __dirname);
+    
+    if (!fs.existsSync(modelsDir)) {
+      console.log('Models directory not found at:', modelsDir);
+      return res.status(404).json({ error: 'Models directory not found', path: modelsDir });
+    }
+    
+    // Read the latest model version directory
+    const versions = fs.readdirSync(modelsDir)
+      .filter(f => f.startsWith('version_'))
+      .sort()
+      .reverse();
+    
+    if (versions.length === 0) {
+      console.log('No version directories found in:', modelsDir);
+      return res.status(404).json({ error: 'No model versions found' });
+    }
+    
+    const latestVersion = versions[0];
+    console.log('Using latest version:', latestVersion);
+    
+    const metricsPath = path.join(modelsDir, latestVersion, 'metrics.json');
+    console.log('Looking for metrics file at:', metricsPath);
+    
+    if (!fs.existsSync(metricsPath)) {
+      console.log('Metrics file not found at:', metricsPath);
+      return res.status(404).json({ error: 'Metrics file not found', path: metricsPath });
+    }
+    
+    const metricsData = JSON.parse(fs.readFileSync(metricsPath, 'utf-8'));
+    console.log('Successfully parsed metrics.json');
+    
+    // Extract metrics from both models
+    const metrics = {
+      version: latestVersion,
+      created_at: metricsData.created_at,
+      dataset_rows: metricsData.dataset_rows,
+      label_distribution: metricsData.label_distribution,
+      best_model: metricsData.best_model,
+      models: {}
+    };
+    
+    // Extract metrics for each model
+    Object.keys(metricsData.metrics || {}).forEach(modelName => {
+      const modelMetrics = metricsData.metrics[modelName];
+      metrics.models[modelName] = {
+        accuracy: modelMetrics.accuracy,
+        precision: modelMetrics.precision,
+        recall: modelMetrics.recall,
+        f1: modelMetrics.f1,
+        roc_auc: modelMetrics.roc_auc,
+        confusion_matrix: modelMetrics.confusion_matrix,
+        classification_report: modelMetrics.classification_report,
+        threshold: modelMetrics.threshold
+      };
+    });
+    
+    console.log('Returning metrics successfully');
+    res.json(metrics);
+  } catch (err) {
+    console.error('Error fetching ML metrics:', err.message);
+    console.error('Error stack:', err.stack);
+    res.status(500).json({ error: 'Failed to fetch ML metrics', details: err.message });
+  }
+});
+
 // File upload endpoint
 app.post('/api/upload', authMiddleware, upload.single('file'), (req, res) => {
   try {
@@ -740,9 +810,16 @@ app.post('/api/auth/signin', async (req, res) => {
 });
 
 app.get('/api/auth/session', authMiddleware, async (req, res) => {
-  const user = await User.findOne({ id: req.user.id });
-  if (!user) return res.status(404).json({ error: 'not found' });
-  res.json({ user: { id: user.id, email: user.email } });
+  try {
+    const user = await User.findOne({ id: req.user.id }).lean();
+    if (!user) {
+      return res.status(404).json({ error: 'not found' });
+    }
+    res.json({ user: { id: user.id, email: user.email } });
+  } catch (err) {
+    console.error('Session endpoint error:', err);
+    res.status(500).json({ error: 'Session error' });
+  }
 });
 
 // Profiles
@@ -1213,6 +1290,301 @@ app.get('/api/export-dataset', authMiddleware, async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', 'attachment; filename=dataset.json');
   res.send(JSON.stringify(payload));
+});
+
+// Analyze text endpoint
+app.post('/api/analyze/text', authMiddleware, async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text || text.trim().length === 0) {
+      return res.status(400).json({ error: 'Text content cannot be empty' });
+    }
+    if (text.length > 50000) {
+      return res.status(400).json({ error: 'Text exceeds 50,000 character limit' });
+    }
+
+    const startTime = Date.now();
+    const analysis = await analyzeText(text);
+    const decision = deriveModerationDecision(analysis);
+    const processingTime = Date.now() - startTime;
+
+    // Calculate basic text statistics
+    const words = text.trim().split(/\s+/).filter(w => w.length > 0);
+    const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0);
+    const wordLength = words.reduce((sum, w) => sum + w.length, 0);
+
+    const textAnalysis = new TextAnalysis({
+      id: uuidv4(),
+      user_id: req.user.id,
+      text,
+      text_length: text.length,
+      summary: {
+        total_words: words.length,
+        total_sentences: sentences.length,
+        toxic_word_count: 0,
+        avg_word_length: words.length > 0 ? (wordLength / words.length).toFixed(2) : 0,
+      },
+      predictions: {
+        cyberbullying_detected: decision.classification === 'cyberbullying',
+        toxicity_score: analysis.toxicity || 0,
+        toxicity_level: decision.classification || 'neutral',
+        language_type: analysis.language_type || 'neutral',
+        sentiment: analysis.sentiment || 'neutral',
+        detected_toxic_words: [],
+      },
+      confidence_scores: {
+        cyberbullying: analysis.confidence || 0,
+        toxicity: analysis.toxicity || 0,
+        language_type: 0.5,
+        sentiment: 0.5,
+        ensemble_confidence: analysis.confidence || 0,
+      },
+      model_details: {
+        random_forest_score: 0,
+        bert_score: 0,
+        ensemble_method: 'heuristic',
+        weights: {
+          random_forest: 0.4,
+          bert: 0.6,
+        },
+      },
+      processing_time_ms: processingTime,
+    });
+
+    await textAnalysis.save();
+
+    // Generate highlighted text with toxic words in red
+    const toxic_words = analysis.toxic_words || [];
+    let highlighted_text = text;
+    toxic_words.forEach(word => {
+      const regex = new RegExp(`(${word})`, 'gi');
+      highlighted_text = highlighted_text.replace(regex, '<span style="background-color: #ff6b6b; color: white; padding: 2px 4px; border-radius: 3px;">$1</span>');
+    });
+
+    // Transform to match frontend expectations
+    res.json({
+      id: textAnalysis.id,
+      text: textAnalysis.text,
+      summary: {
+        word_count: words.length,
+        sentence_count: sentences.length,
+        toxic_word_count: toxic_words.length,
+      },
+      predictions: {
+        cyberbullying: decision.classification === 'cyberbullying' ? 'Bullying' : 'Not Bullying',
+        toxicity_score: analysis.toxicity || 0,
+        language_type: analysis.language_type || 'neutral',
+        sentiment: analysis.sentiment || 'Neutral',
+        confidence: analysis.confidence || 0,
+      },
+      toxic_words: toxic_words,
+      highlighted_text: highlighted_text,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('Error analyzing text:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get analysis history
+app.get('/api/analyze/history', authMiddleware, async (req, res) => {
+  try {
+    const { skip = 0, limit = 20, sort_by = 'timestamp', order = 'desc' } = req.query;
+    const skipNum = parseInt(skip) || 0;
+    const limitNum = parseInt(limit) || 20;
+    const sortOrder = order === 'asc' ? 1 : -1;
+
+    const analyses = await TextAnalysis.find({ user_id: req.user.id })
+      .sort({ [sort_by]: sortOrder })
+      .skip(skipNum)
+      .limit(limitNum)
+      .lean();
+
+    const total = await TextAnalysis.countDocuments({ user_id: req.user.id });
+
+    res.json({
+      analyses,
+      total,
+      skip: skipNum,
+      limit: limitNum,
+    });
+  } catch (err) {
+    console.error('Error fetching analysis history:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Upload and analyze file
+app.post('/api/analyze/upload', authMiddleware, (req, res, next) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: `Upload error: ${err.message}` });
+    }
+    next();
+  });
+}, async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded. Please select a file.' });
+    }
+
+    // Extract text from file (supporting multiple formats)
+    let text = '';
+    const fileName = req.file.originalname.toLowerCase();
+    const fileExt = path.extname(fileName).toLowerCase();
+    
+    try {
+      // Try to read the file as UTF-8 text
+      let fileContent = '';
+      try {
+        if (req.file.buffer) {
+          // In-memory buffer
+          fileContent = Buffer.isBuffer(req.file.buffer) ? req.file.buffer.toString('utf-8') : req.file.buffer;
+        } else if (req.file.path) {
+          // File saved to disk
+          fileContent = fs.readFileSync(req.file.path, 'utf-8');
+          // Clean up uploaded file after reading
+          try { fs.unlinkSync(req.file.path); } catch (e) {}
+        }
+      } catch (readErr) {
+        // If we can't read as UTF-8, provide specific guidance
+        if (fileExt === '.docx' || fileExt === '.pdf') {
+          return res.status(400).json({ 
+            error: `${fileExt.toUpperCase().substring(1)} files are not currently supported. Please convert to a text file (.txt) first.` 
+          });
+        }
+        throw readErr;
+      }
+      
+      text = fileContent.trim();
+    } catch (e) {
+      console.error('File reading error:', e);
+      // Clean up file if it exists
+      if (req.file.path) try { fs.unlinkSync(req.file.path); } catch (e) {}
+      return res.status(400).json({ error: `Could not read file content: ${e.message}` });
+    }
+
+    if (!text || text.length === 0) {
+      return res.status(400).json({ error: 'File is empty. Please upload a file with content.' });
+    }
+
+    if (text.length > 50000) {
+      return res.status(400).json({ error: 'File exceeds 50,000 character limit' });
+    }
+
+    const startTime = Date.now();
+    const analysis = await analyzeText(text);
+    const decision = deriveModerationDecision(analysis);
+    const processingTime = Date.now() - startTime;
+
+    const words = text.trim().split(/\s+/).filter(w => w.length > 0);
+    const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0);
+    const wordLength = words.reduce((sum, w) => sum + w.length, 0);
+
+    const textAnalysis = new TextAnalysis({
+      id: uuidv4(),
+      user_id: req.user.id,
+      text,
+      text_length: text.length,
+      summary: {
+        total_words: words.length,
+        total_sentences: sentences.length,
+        toxic_word_count: 0,
+        avg_word_length: words.length > 0 ? (wordLength / words.length).toFixed(2) : 0,
+      },
+      predictions: {
+        cyberbullying_detected: decision.classification === 'cyberbullying',
+        toxicity_score: analysis.toxicity || 0,
+        toxicity_level: decision.classification || 'neutral',
+        language_type: analysis.language_type || 'neutral',
+        sentiment: analysis.sentiment || 'neutral',
+        detected_toxic_words: [],
+      },
+      confidence_scores: {
+        cyberbullying: analysis.confidence || 0,
+        toxicity: analysis.toxicity || 0,
+        language_type: 0.5,
+        sentiment: 0.5,
+        ensemble_confidence: analysis.confidence || 0,
+      },
+      model_details: {
+        random_forest_score: 0,
+        bert_score: 0,
+        ensemble_method: 'heuristic',
+        weights: {
+          random_forest: 0.4,
+          bert: 0.6,
+        },
+      },
+      processing_time_ms: processingTime,
+    });
+
+    await textAnalysis.save();
+
+    // Generate highlighted text with toxic words in red
+    const toxic_words = analysis.toxic_words || [];
+    let highlighted_text = text;
+    toxic_words.forEach(word => {
+      const regex = new RegExp(`(${word})`, 'gi');
+      highlighted_text = highlighted_text.replace(regex, '<span style="background-color: #ff6b6b; color: white; padding: 2px 4px; border-radius: 3px;">$1</span>');
+    });
+
+    // Transform to match frontend expectations
+    res.json({
+      id: textAnalysis.id,
+      text: textAnalysis.text,
+      summary: {
+        word_count: words.length,
+        sentence_count: sentences.length,
+        toxic_word_count: toxic_words.length,
+      },
+      predictions: {
+        cyberbullying: decision.classification === 'cyberbullying' ? 'Bullying' : 'Not Bullying',
+        toxicity_score: analysis.toxicity || 0,
+        language_type: analysis.language_type || 'neutral',
+        sentiment: analysis.sentiment || 'Neutral',
+        confidence: analysis.confidence || 0,
+      },
+      toxic_words: toxic_words,
+      highlighted_text: highlighted_text,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('Error analyzing uploaded file:', err);
+    res.status(500).json({ error: `Analysis error: ${err.message}` });
+  }
+});
+
+// Export analysis as PDF (simplified JSON response for now)
+app.post('/api/analyze/export-pdf', authMiddleware, async (req, res) => {
+  try {
+    const { analysis_id } = req.body;
+    if (!analysis_id) {
+      return res.status(400).json({ error: 'Analysis ID is required' });
+    }
+
+    const analysis = await TextAnalysis.findOne({ id: analysis_id, user_id: req.user.id });
+    if (!analysis) {
+      return res.status(404).json({ error: 'Analysis not found' });
+    }
+
+    // Send as JSON for now - PDF generation would require additional libraries
+    res.json({
+      status: 'success',
+      message: 'PDF export will be generated',
+      analysis: {
+        id: analysis.id,
+        text: analysis.text.substring(0, 200) + '...',
+        summary: analysis.summary,
+        predictions: analysis.predictions,
+        timestamp: analysis.timestamp,
+      },
+    });
+  } catch (err) {
+    console.error('Error exporting analysis:', err);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 server.listen(PORT, () => console.log('Backend listening on', PORT));

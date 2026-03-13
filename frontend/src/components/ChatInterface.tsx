@@ -4,7 +4,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { ScrollArea } from './ui/scroll-area';
 import { Card } from './ui/card';
-import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X } from 'lucide-react';
+import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X, BarChart3, Zap } from 'lucide-react';
 import MessageAnalysis from './MessageAnalysis';
 import { analyzeMessage } from '../lib/ml-analyzer';
 import nacl from 'tweetnacl';
@@ -1022,6 +1022,18 @@ export default function ChatInterface(): JSX.Element {
                     <span className="hidden lg:inline">Dashboard</span>
                   </Button>
                 </Link>
+                <Link to="/ml-metrics">
+                  <Button variant="ghost" size="sm">
+                    <BarChart3 className="w-4 h-4 mr-1" />
+                    <span className="hidden lg:inline">ML Metrics</span>
+                  </Button>
+                </Link>
+                <Link to="/analyze">
+                  <Button variant="ghost" size="sm">
+                    <Zap className="w-4 h-4 mr-1" />
+                    <span className="hidden lg:inline">Analyze</span>
+                  </Button>
+                </Link>
                 <Link to="/profile">
                   <Button variant="ghost" size="sm">
                     <User className="w-4 h-4 mr-1" />
@@ -1049,6 +1061,18 @@ export default function ChatInterface(): JSX.Element {
                 <Button variant="ghost" size="sm" className="w-full justify-start">
                   <LayoutDashboard className="w-4 h-4 mr-2" />
                   Dashboard
+                </Button>
+              </Link>
+              <Link to="/ml-metrics" onClick={() => setShowMobileMenu(false)}>
+                <Button variant="ghost" size="sm" className="w-full justify-start">
+                  <BarChart3 className="w-4 h-4 mr-2" />
+                  ML Metrics
+                </Button>
+              </Link>
+              <Link to="/analyze" onClick={() => setShowMobileMenu(false)}>
+                <Button variant="ghost" size="sm" className="w-full justify-start">
+                  <Zap className="w-4 h-4 mr-2" />
+                  Analyze
                 </Button>
               </Link>
               <Link to="/profile" onClick={() => setShowMobileMenu(false)}>

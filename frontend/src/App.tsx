@@ -8,6 +8,8 @@ import Landing from "./pages/Landing";
 import Chat from "./pages/Chat";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
+import MLMetrics from "./pages/MLMetrics";
+import AnalyzePage from "./pages/AnalyzePage";
 import ModeratorPanel from "./pages/ModeratorPanel";
 import AdminPanel from "./pages/AdminPanel";
 import Profile from "./pages/Profile";
@@ -24,6 +26,8 @@ const routes = [
       { path: '/chat/:conversationId', element: <Chat /> },
       { path: '/auth', element: <Auth /> },
       { path: '/dashboard', element: <Dashboard /> },
+      { path: '/ml-metrics', element: <MLMetrics /> },
+      { path: '/analyze', element: <AnalyzePage /> },
       { path: '/moderator', element: <ModeratorPanel /> },
       { path: '/admin', element: <AdminPanel /> },
       { path: '/profile', element: <Profile /> },

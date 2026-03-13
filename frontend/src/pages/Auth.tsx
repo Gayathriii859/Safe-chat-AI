@@ -98,6 +98,7 @@ const Auth = () => {
                 value={email}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setEmail(e.target.value)}
                 className="pl-10"
+                autoComplete="email"
                 required
               />
             </div>
@@ -114,6 +115,7 @@ const Auth = () => {
                 value={password}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
                 className="pl-10"
+                autoComplete="current-password"
                 required
               />
             </div>
