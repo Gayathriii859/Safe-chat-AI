@@ -23,13 +23,13 @@ class ToxicityPredictor:
         is_loaded: Whether the model was successfully loaded
     """
     
-    def __init__(self, model_dir='backend/ml/models/toxicity_v4'):
+    def __init__(self, model_dir='backend/ml/models/toxicity_comprehensive'):
         """
         Initialize the predictor and load the model.
         
         Args:
             model_dir: Path to directory containing model artifacts
-                      Defaults to 'backend/ml/models/toxicity_v4' (enhanced with n-grams)
+                      Defaults to 'backend/ml/models/toxicity_comprehensive' (trained on 157K samples from 5 datasets)
         """
         self.model_dir = model_dir
         self.model = None
@@ -38,15 +38,19 @@ class ToxicityPredictor:
         self.is_loaded = False
         self.error = None
         
-        # Try multiple possible paths for the model (v4 first, then v3 fallback)
+        # Try multiple possible paths for the model (comprehensive first, v4 fallback, v3 as last resort)
         possible_paths = [
             model_dir,
-            'ml/models/toxicity_v4',  # When running from backend/
+            'ml/models/toxicity_comprehensive',  # When running from backend/
+            './ml/models/toxicity_comprehensive',
+            'backend/ml/models/toxicity_comprehensive',
+            '../backend/ml/models/toxicity_comprehensive',
+            str(Path(__file__).parent / 'models' / 'toxicity_comprehensive'),  # Relative to this script
+            # Fallback to v4 if comprehensive not available
+            'ml/models/toxicity_v4',
             './ml/models/toxicity_v4',
             'backend/ml/models/toxicity_v4',
-            '../backend/ml/models/toxicity_v4',
-            str(Path(__file__).parent / 'models' / 'toxicity_v4'),  # Relative to this script
-            # Fallback to v3 if v4 not available
+            # Fallback to v3 if neither available
             'ml/models/toxicity_v3',
             './ml/models/toxicity_v3',
             'backend/ml/models/toxicity_v3',

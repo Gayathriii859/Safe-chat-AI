@@ -26,9 +26,16 @@ interface MetricsData {
   version: string;
   created_at: string;
   dataset_rows: number;
+  datasets_used?: number;
+  model_type?: string;
   label_distribution: Record<string, number>;
   best_model: string;
   models: Record<string, ModelMetrics>;
+  training_config?: {
+    vectorizer_params?: Record<string, any>;
+    train_samples?: number;
+    test_samples?: number;
+  };
 }
 
 const MLMetrics = () => {
@@ -135,25 +142,44 @@ const MLMetrics = () => {
     { name: 'F1 Score', value: currentModel.f1 || 0, numValue: (currentModel.f1 || 0) * 100 },
   ];
 
-  // Model comparison data
-  const modelComparison = Object.entries(metrics.models || {}).map(([name, data]) => ({
-    name: name.replace(/_/g, ' ').toUpperCase(),
-    accuracy: (data.accuracy || 0) * 100,
-    precision: (data.precision || 0) * 100,
-    recall: (data.recall || 0) * 100,
-    f1: (data.f1 || 0) * 100,
-  }));
+  // Model comparison data - DEDUPLICATED
+  const modelComparison = Array.from(
+    new Map(
+      Object.entries(metrics.models || {}).map(([name, data]) => [
+        name.replace(/_/g, ' ').toUpperCase(),
+        {
+          name: name.replace(/_/g, ' ').toUpperCase(),
+          accuracy: (data.accuracy || 0) * 100,
+          precision: (data.precision || 0) * 100,
+          recall: (data.recall || 0) * 100,
+          f1: (data.f1 || 0) * 100,
+        }
+      ])
+    ).values()
+  );
 
-  // Prepare classification metrics by class
+  // Prepare classification metrics by class - FILTER OUT DUPLICATES AND SUMMARY ROWS
   const classMetrics = Object.entries(currentModel.classification_report || {})
-    .filter(([key]) => !['accuracy', 'macro avg', 'weighted avg'].includes(key))
+    .filter(([key]) => {
+      // Exclude summary rows and weighted/macro averages
+      const lowerKey = key.toLowerCase();
+      return !['accuracy', 'macro avg', 'weighted avg', 'avg / total'].includes(lowerKey);
+    })
     .map(([className, data]: [string, any]) => ({
       class: className.replace(/_/g, ' ').toUpperCase(),
       precision: Number(data.precision ?? 0),
       recall: Number(data.recall ?? 0),
       f1: Number(data['f1-score'] ?? 0),
       support: Number(data.support ?? 0),
-    }));
+    }))
+    // Remove duplicates by creating a Set of unique class names
+    .reduce((acc: typeof classMetrics, metric) => {
+      const exists = acc.some(m => m.class === metric.class);
+      if (!exists) {
+        acc.push(metric);
+      }
+      return acc;
+    }, []);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 p-8">
@@ -184,7 +210,14 @@ const MLMetrics = () => {
         <Card className="mb-8 p-6 bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200">
           <h2 className="text-lg font-semibold text-slate-900 mb-4">🤖 Models Used</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {Object.entries(metrics.models || {}).map(([modelName, modelData]) => (
+            {Array.from(
+              new Map(
+                Object.entries(metrics.models || {}).map(([modelName, modelData]) => [
+                  modelName,
+                  { modelName, modelData }
+                ])
+              ).values()
+            ).map(({ modelName, modelData }) => (
               <div 
                 key={modelName}
                 className={`p-3 rounded-lg border-2 cursor-pointer transition-all ${
@@ -282,12 +315,22 @@ const MLMetrics = () => {
                   <p className="text-slate-600 text-sm">Total Samples</p>
                   <p className="text-2xl font-bold text-slate-900">{metrics.dataset_rows || 0}</p>
                 </div>
-                {Object.entries(metrics.label_distribution || {}).map(([label, count]) => (
-                  <div key={label} className="bg-slate-50 p-4 rounded">
-                    <p className="text-slate-600 text-sm">{label.replace(/_/g, ' ').toUpperCase()}</p>
-                    <p className="text-2xl font-bold text-slate-900">{count}</p>
-                  </div>
-                ))}
+                {Object.entries(metrics.label_distribution || {})
+                  // Remove duplicates by ensuring unique keys
+                  .reduce((acc: [string, number][], [label, count]) => {
+                    const exists = acc.some(([existingLabel]) => existingLabel === label);
+                    if (!exists && label && count) {
+                      acc.push([label, count]);
+                    }
+                    return acc;
+                  }, [])
+                  .map(([label, count]) => (
+                    <div key={label} className="bg-slate-50 p-4 rounded">
+                      <p className="text-slate-600 text-sm">{String(label).replace(/_/g, ' ').toUpperCase()}</p>
+                      <p className="text-2xl font-bold text-slate-900">{count}</p>
+                    </div>
+                  ))
+                }
               </div>
             </Card>
           </TabsContent>
@@ -550,10 +593,17 @@ const MLMetrics = () => {
               </div>
 
               {/* Model Selection */}
-              <div className="pt-6 border-t border-slate-200">
+              <div className="pt-6 border-t border-slate-200 mb-6">
                 <label className="block text-sm font-medium text-slate-700 mb-4">Available Models</label>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {Object.entries(metrics.models || {}).map(([modelName, modelData]) => (
+                  {Array.from(
+                    new Map(
+                      Object.entries(metrics.models || {}).map(([modelName, modelData]) => [
+                        modelName,
+                        { modelName, modelData }
+                      ])
+                    ).values()
+                  ).map(({ modelName, modelData }) => (
                     <button
                       key={modelName}
                       onClick={() => setSelectedModel(modelName)}
@@ -571,6 +621,41 @@ const MLMetrics = () => {
                       </p>
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Training Configuration */}
+              <div className="pt-6 border-t border-slate-200">
+                <h4 className="text-base font-semibold text-slate-900 mb-4">📋 Training Configuration</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Model Type</label>
+                    <p className="text-slate-900 font-mono bg-slate-50 p-3 rounded text-xs break-all">
+                      {/* @ts-ignore */}
+                      {(metrics as any).model_type || 'VotingClassifier (RF + AdaBoost + LogisticRegression)'}
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Datasets Used</label>
+                    <p className="text-slate-900 font-mono bg-slate-50 p-3 rounded text-xs">
+                      {/* @ts-ignore */}
+                      {(metrics as any).datasets_used || 5} datasets
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Training Samples</label>
+                    <p className="text-slate-900 font-mono bg-slate-50 p-3 rounded text-xs">
+                      {/* @ts-ignore */}
+                      {((metrics as any).training_config?.train_samples || 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">Test Samples</label>
+                    <p className="text-slate-900 font-mono bg-slate-50 p-3 rounded text-xs">
+                      {/* @ts-ignore */}
+                      {((metrics as any).training_config?.test_samples || 0).toLocaleString()}
+                    </p>
+                  </div>
                 </div>
               </div>
             </Card>
