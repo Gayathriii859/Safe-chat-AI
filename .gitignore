@@ -54,12 +54,15 @@ coverage/
 *.joblib
 backend/ml/models/*/model.joblib
 backend/ml/models/*/vectorizer.joblib
+backend/ml/models/*/*/model.joblib
+backend/ml/models/*/*/vectorizer.joblib
 backend/models/*/model.joblib
 backend/models/*/vectorizer.joblib
 
 # Training datasets (large CSV files)
 *.csv
 !backend/ml/datasets/safety_lexicons.csv
+!backend/ml/datasets/cyberbullying_detection_dataset.csv
 *.tsbuildinfo
 
 # ML training datasets (large files – download separately)

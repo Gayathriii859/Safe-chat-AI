@@ -23,13 +23,13 @@ class ToxicityPredictor:
         is_loaded: Whether the model was successfully loaded
     """
     
-    def __init__(self, model_dir='backend/ml/models/toxicity_comprehensive'):
+    def __init__(self, model_dir='backend/ml/models/toxicity_advanced'):
         """
         Initialize the predictor and load the model.
         
         Args:
             model_dir: Path to directory containing model artifacts
-                      Defaults to 'backend/ml/models/toxicity_comprehensive' (trained on 157K samples from 5 datasets)
+                      Defaults to 'backend/ml/models/toxicity_advanced' (trained on 138K samples from cyberbullying + toxicity datasets)
         """
         self.model_dir = model_dir
         self.model = None
@@ -38,14 +38,18 @@ class ToxicityPredictor:
         self.is_loaded = False
         self.error = None
         
-        # Try multiple possible paths for the model (comprehensive first, v4 fallback, v3 as last resort)
+        # Try multiple possible paths for the model (advanced first, comprehensive, v4 fallback)
         possible_paths = [
             model_dir,
-            'ml/models/toxicity_comprehensive',  # When running from backend/
+            'ml/models/toxicity_advanced/toxicity_advanced',  # When running from backend/
+            './ml/models/toxicity_advanced/toxicity_advanced',
+            'backend/ml/models/toxicity_advanced/toxicity_advanced',
+            '../backend/ml/models/toxicity_advanced/toxicity_advanced',
+            str(Path(__file__).parent / 'models' / 'toxicity_advanced' / 'toxicity_advanced'),  # Relative to this script
+            # Fallback to comprehensive if advanced not available
+            'ml/models/toxicity_comprehensive',
             './ml/models/toxicity_comprehensive',
             'backend/ml/models/toxicity_comprehensive',
-            '../backend/ml/models/toxicity_comprehensive',
-            str(Path(__file__).parent / 'models' / 'toxicity_comprehensive'),  # Relative to this script
             # Fallback to v4 if comprehensive not available
             'ml/models/toxicity_v4',
             './ml/models/toxicity_v4',
