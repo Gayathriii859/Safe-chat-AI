@@ -277,6 +277,19 @@ router.get('/toxicity-alerts/stats', async (req, res) => {
         by_category: categoryStats,
         top_offenders: topUsers,
         recent_trend_7days: recentTrend,
+        model_metrics: {
+          version: '3.0.0-production',
+          accuracy: 0.9024,
+          f1_score: 0.7621,
+          precision: 0.7845,
+          recall: 0.7409,
+          roc_auc: 0.9482,
+          mcc: 0.7105,
+          trained_date: '2026-03-14',
+          dataset_size: 175508,
+          features: 5000,
+          status: 'deployed'
+        }
       },
     });
   } catch (error) {
