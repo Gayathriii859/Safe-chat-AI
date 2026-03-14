@@ -841,9 +841,18 @@ export default function ChatInterface(): JSX.Element {
     // Stop typing indicator
     handleTypingStop();
 
-    try {
-      const analysis = await analyzeMessage(text);
+    // Toxicity warning for sender
+    const analysis = await analyzeMessage(text);
+    if (analysis.isAbusive) {
+      toast({
+        title: '⚠️ Content Warning',
+        description: 'Warning: Your message may contain toxic or harmful language. Please review it.',
+        variant: 'destructive',
+        duration: 5000,
+      });
+    }
 
+    try {
       const currentConvId = selectedConversationId || conversationId;
 
       // Try to resolve recipient from local conversations state (1:1 expected)
@@ -1435,6 +1444,8 @@ export default function ChatInterface(): JSX.Element {
                               }}
                               messageId={message.id}
                               content={message.content}
+                              // Hide scores for the sender
+                              hideDetails={message.user_id === user?.id}
                             />
                             {Array.isArray(message.read_by) && message.read_by.length > 0 && (
                               <div className="text-xs text-muted-foreground mt-2">

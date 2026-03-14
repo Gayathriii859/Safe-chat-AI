@@ -16,9 +16,10 @@ interface MessageAnalysisProps {
   // optional props to enable user feedback
   messageId?: string;
   content?: string;
+  hideDetails?: boolean;
 }
 
-const MessageAnalysis = ({ analysis, messageId, content }: MessageAnalysisProps) => {
+const MessageAnalysis = ({ analysis, messageId, content, hideDetails }: MessageAnalysisProps) => {
   const getSeverityConfig = (severity: string) => {
     switch (severity) {
       case 'high':
@@ -68,6 +69,8 @@ const MessageAnalysis = ({ analysis, messageId, content }: MessageAnalysisProps)
 
   const severityConfig = getSeverityConfig(analysis.severity);
   const SeverityIcon = severityConfig.icon;
+
+  if (hideDetails) return null;
 
   return (
     <Card className={`p-4 border ${severityConfig.border} ${severityConfig.bg} space-y-3`}>
