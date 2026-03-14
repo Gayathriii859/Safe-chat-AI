@@ -686,6 +686,43 @@ app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'ad
     const pathModule = require('path');
     const fs = require('fs');
     
+    // Check production model first (priority)
+    const productionPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_production', 'toxicity_v3_production', 'model_card.json');
+    if (fs.existsSync(productionPath)) {
+      try {
+        const productionData = JSON.parse(fs.readFileSync(productionPath, 'utf-8'));
+        const metrics = {
+          version: '3.0 (Production Ensemble)',
+          created_at: productionData.trained_at,
+          dataset_rows: productionData.total_samples,
+          datasets_used: 10,
+          model_type: productionData.model_type,
+          best_model: 'ensemble_production',
+          models: {
+            'ensemble_production': {
+              accuracy: productionData.metrics.test_accuracy,
+              precision: productionData.metrics.test_precision,
+              recall: productionData.metrics.test_recall,
+              f1: productionData.metrics.test_f1_score,
+              roc_auc: productionData.metrics.test_roc_auc,
+              confusion_matrix: productionData.metrics.confusion_matrix,
+              cv_f1_mean: productionData.metrics.cv_f1_mean,
+              cv_f1_std: productionData.metrics.cv_f1_std,
+              threshold: 0.45,
+            }
+          },
+          training_config: {
+            vectorizer_params: productionData.features.vectorizer,
+            train_samples: Math.round(productionData.total_samples * 0.8),
+            test_samples: Math.round(productionData.total_samples * 0.2),
+          }
+        };
+        return res.json(metrics);
+      } catch (e) {
+        console.error('Error parsing production model card:', e);
+      }
+    }
+
     // Try to read from 10-dataset model first, then advanced, comprehensive, then v4
     let metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_comprehensive_10', 'toxicity_10datasets', 'metadata.json');
     let modelVersion = 'toxicity_10datasets';
