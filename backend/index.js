@@ -23,6 +23,7 @@ const ToxicFlaggedMessage = require('./models/toxic_flagged_message');
 const toxicityAlertsRouter = require('./routes/toxicityAlerts');
 const contentAnalysisRouter = require('./routes/contentAnalysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
+const { analyzeMessageAndNotify } = require('./services/toxicMessageHandler');
 
 const app = express();
 
@@ -288,6 +289,14 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
   const senderProfile = await Profile.findOne({ user_id: message.user_id }).lean();
   const payloadOut = toClientMessage(message, senderProfile);
   const alert = await createModerationAlertForMessage(payloadOut, analysis, decision, senderProfile, source);
+
+  // Trigger email notifications for toxic content
+  if (analysis.is_abusive && message.content) {
+    // Run in background to not block the response
+    analyzeMessageAndNotify(message.content, senderId, conversationId).catch(err => {
+      console.error('[EmailService] Background notification failed:', err);
+    });
+  }
 
   return { message, payloadOut, analysis, decision, alert, senderProfile };
 }
