@@ -91,20 +91,10 @@ const MessageAnalysis = ({ analysis, messageId, content, hideDetails }: MessageA
 
       {/* Abuse Detection */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">Toxicity Score</span>
-          <span className={`font-semibold ${analysis.isAbusive ? 'text-destructive' : 'text-success'}`}>
-            {Math.round(analysis.abuseScore * 100)}%
-          </span>
-        </div>
-        <Progress 
-          value={analysis.abuseScore * 100} 
-          className="h-2"
-        />
       </div>
 
       {/* Emotions */}
-      {analysis.emotions.length > 0 && (
+      {false && analysis.emotions.length > 0 && (
         <div className="space-y-2">
           <span className="text-sm text-muted-foreground">Detected Emotions</span>
           <div className="space-y-2">

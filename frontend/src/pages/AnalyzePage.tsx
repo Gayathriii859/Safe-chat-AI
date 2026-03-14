@@ -252,22 +252,9 @@ const AnalyzePage = () => {
             )}
           </TabsContent>
 
-          {/* Results Tab */}
           <TabsContent value="results" className="space-y-6 mt-6">
             {result && (
               <>
-                {/* Quick Summary */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <Card className="p-4 bg-gradient-to-br from-blue-50 to-blue-100 border-l-4 border-blue-500">
-                    <p className="text-xs text-blue-600 font-bold uppercase">Words</p>
-                    <p className="text-3xl font-bold text-blue-900">{result.summary.word_count}</p>
-                  </Card>
-                  <Card className="p-4 bg-gradient-to-br from-purple-50 to-purple-100 border-l-4 border-purple-500">
-                    <p className="text-xs text-purple-600 font-bold uppercase">Sentences</p>
-                    <p className="text-3xl font-bold text-purple-900">{result.summary.sentence_count}</p>
-                  </Card>
-                </div>
-
                 {/* Predictions */}
                 <Card className="p-6 bg-white shadow-lg">
                   <h3 className="text-xl font-bold mb-6">📊 Analysis Results</h3>
@@ -292,38 +279,8 @@ const AnalyzePage = () => {
                         <Badge className="bg-orange-600">{result.predictions.language_type}</Badge>
                       </div>
                     </div>
-                    <div className="space-y-4">
-                      <div>
-                        <p className="text-sm font-medium text-slate-600 mb-1">Sentiment</p>
-                        <Badge 
-                          className={
-                            result.predictions.sentiment === 'Positive' 
-                              ? 'bg-green-600' 
-                              : result.predictions.sentiment === 'Neutral' 
-                              ? 'bg-slate-600' 
-                              : 'bg-red-600'
-                          }
-                        >
-                          {result.predictions.sentiment}
-                        </Badge>
-                      </div>
-                    </div>
                   </div>
                 </Card>
-
-                {/* Toxic Words */}
-                {result.toxic_words.length > 0 && (
-                  <Card className="p-6 bg-white shadow-lg">
-                    <h3 className="text-lg font-bold mb-4">⚠️ Detected Toxic Words</h3>
-                    <div className="flex flex-wrap gap-2">
-                      {result.toxic_words.map((word, idx) => (
-                        <Badge key={idx} className="bg-red-600 text-white">
-                          {word}
-                        </Badge>
-                      ))}
-                    </div>
-                  </Card>
-                )}
 
                 {/* Highlighted Text */}
                 <Card className="p-6 bg-white shadow-lg">
