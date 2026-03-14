@@ -13,14 +13,7 @@ interface AnalysisResult {
     toxicity_score: number;
     normalized_score: number;
     primary_category: string;
-    confidence: number;
-    all_categories: Record<string, number>;
-  };
-  detection: {
-    flagged: boolean;
-    mode: string;
-    threshold: number;
-    risk_level: string;
+
   };
   context: string;
   recommendations?: string[];
@@ -60,9 +53,9 @@ const ContentAnalyzer: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const modeDescriptions = {
-    strict: 'Catches more potential issues (65% threshold) - Best for critical content',
-    moderate: 'Balanced detection (70% threshold) - Default for general use',
-    lenient: 'Reduces false positives (80% threshold) - For casual communication',
+    strict: 'Maximum protection (45% threshold) - Best for identifying subtle violations',
+    moderate: 'Balanced detection (55% threshold) - Default for professional environments',
+    lenient: 'Reduces false positives (70% threshold) - For casual public communication',
   };
 
   const analyzeText = async () => {
@@ -246,7 +239,7 @@ const ContentAnalyzer: React.FC = () => {
                   </div>
 
                   {/* Scores */}
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-2 md:grid-cols-2 gap-4">
                     <div className="bg-slate-700 p-4 rounded-lg">
                       <div className="text-sm text-gray-400">Toxicity Score</div>
                       <div className="text-2xl font-bold text-white">
@@ -257,12 +250,6 @@ const ContentAnalyzer: React.FC = () => {
                       <div className="text-sm text-gray-400">Category</div>
                       <div className="text-lg font-semibold text-white capitalize">
                         {textResult.analysis.primary_category.replace(/_/g, ' ')}
-                      </div>
-                    </div>
-                    <div className="bg-slate-700 p-4 rounded-lg">
-                      <div className="text-sm text-gray-400">Confidence</div>
-                      <div className="text-2xl font-bold text-white">
-                        {(textResult.analysis.confidence * 100).toFixed(0)}%
                       </div>
                     </div>
                   </div>

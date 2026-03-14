@@ -66,16 +66,16 @@ router.post('/analyze/content', async (req, res) => {
 
     // Get threshold based on mode
     const thresholds = {
-      strict: 0.65,    // Catches more false positives
-      moderate: 0.70,  // Default balanced threshold
-      lenient: 0.80,   // Only catches clear violations
+      strict: 0.45,    // Matches production model default
+      moderate: 0.55,  // Balanced
+      lenient: 0.70,   // Only clear violations
     };
     const threshold = thresholds[mode];
 
     // Analyze text
     const analysis = await performToxicityAnalysis(text);
 
-    if (!analysis || !analysis.toxicity_score) {
+    if (!analysis || analysis.success === false) {
       return res.status(500).json({
         success: false,
         error: 'Analysis failed',
@@ -85,15 +85,17 @@ router.post('/analyze/content', async (req, res) => {
     // Determine if flagged based on mode
     const isFlagged = analysis.toxicity_score >= threshold;
 
+    // Use censored text from ML result if available, otherwise just use original
+    const display_text = isFlagged ? (analysis.censored_text || text) : text;
+
     // Build response
     const response = {
       success: true,
-      text: text.substring(0, 200) + (text.length > 200 ? '...' : ''),
+      text: display_text.substring(0, 1000) + (display_text.length > 1000 ? '...' : ''),
       analysis: {
         toxicity_score: analysis.toxicity_score,
         normalized_score: Math.round(analysis.toxicity_score * 100),
         primary_category: analysis.primary_category,
-        confidence: analysis.confidence,
         all_categories: analysis.categories,
       },
       detection: {
@@ -170,9 +172,9 @@ router.post('/analyze/file', upload.single('file'), async (req, res) => {
 
     // Get threshold based on mode
     const thresholds = {
-      strict: 0.65,
-      moderate: 0.70,
-      lenient: 0.80,
+      strict: 0.45,
+      moderate: 0.55,
+      lenient: 0.70,
     };
     const threshold = thresholds[mode];
 
@@ -188,8 +190,11 @@ router.post('/analyze/file', upload.single('file'), async (req, res) => {
         const analysis = await performToxicityAnalysis(text);
         const isFlagged = analysis.toxicity_score >= threshold;
 
+        // Use censored text from ML result if available
+        const current_text = (isFlagged && analysis.censored_text) ? analysis.censored_text : text;
+
         analysisResults.push({
-          text: text.substring(0, 100) + (text.length > 100 ? '...' : ''),
+          text: current_text.substring(0, 150) + (current_text.length > 150 ? '...' : ''),
           toxicity_score: analysis.toxicity_score,
           category: analysis.primary_category,
           flagged: isFlagged,

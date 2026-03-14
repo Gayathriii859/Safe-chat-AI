@@ -132,7 +132,9 @@ def prob_to_severity(p: float) -> str:
 
 # ── Model loading ────────────────────────────────────────────────────────────
 
-MODEL_DIR = os.environ.get("TOXIC_MODEL_DIR", "./models/toxicity-v2")
+MODEL_DIR = os.environ.get("TOXIC_MODEL_DIR", "./models/toxicity_production/toxicity_v3_production")
+if not os.path.isdir(MODEL_DIR):
+    MODEL_DIR = "./models/toxicity-v2"
 if not os.path.isdir(MODEL_DIR):
     MODEL_DIR = "./models/xlm-toxic"
 
@@ -235,6 +237,13 @@ def run_predict(text: str, threshold: float = THRESHOLD) -> Dict[str, Any]:
     abuse_type = score_to_abuse_type(category_hits, toxic_prob) if is_abusive else None
     severity   = prob_to_severity(toxic_prob)
 
+    # Censor toxic words if flagged
+    censored_text = text
+    if is_abusive:
+        for cat, pats in _COMPILED.items():
+            for p in pats:
+                censored_text = p.sub(lambda m: "*" * len(m.group(0)), censored_text)
+
     return {
         "is_abusive":    bool(is_abusive),
         "abuse_score":   round(toxic_prob, 4),
@@ -244,6 +253,7 @@ def run_predict(text: str, threshold: float = THRESHOLD) -> Dict[str, Any]:
         "category_hits": category_hits,
         "threshold_used": threshold,
         "model_type":    MODEL_TYPE,
+        "censored_text": censored_text,
     }
 
 
@@ -276,4 +286,9 @@ def health():
         "labels":     LABELS,
         "threshold":  THRESHOLD,
     }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8001)
 

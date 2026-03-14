@@ -42,6 +42,11 @@ class ToxicityPredictor:
         # Try multiple possible paths for the model (10-dataset first, advanced, comprehensive, v4 fallback)
         possible_paths = [
             model_dir,
+            # Production Model (high accuracy)
+            'backend/ml/models/toxicity_production/toxicity_v3_production',
+            'ml/models/toxicity_production/toxicity_v3_production',
+            './models/toxicity_production/toxicity_v3_production',
+            str(Path(__file__).parent / 'models' / 'toxicity_production' / 'toxicity_v3_production'),
             # First priority: 10-dataset comprehensive model
             'ml/models/toxicity_comprehensive_10/toxicity_10datasets',
             './ml/models/toxicity_comprehensive_10/toxicity_10datasets',

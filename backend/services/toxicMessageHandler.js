@@ -256,8 +256,8 @@ async function performToxicityAnalysis(messageText) {
         toxicity_score: pythonAnalysisResult.toxicity_score / 100, // Normalize to 0-1
         categories: pythonAnalysisResult.categories || {},
         primary_category: pythonAnalysisResult.category || 'toxic',
-        confidence: pythonAnalysisResult.confidence || 0.5,
         model_version: pythonAnalysisResult.model_version || 'toxicity_comprehensive_10',
+        censored_text: pythonAnalysisResult.censored_text,
       };
     }
 
@@ -278,7 +278,8 @@ async function performToxicityAnalysis(messageText) {
  */
 async function callPythonAnalysisAPI(text) {
   try {
-    const response = await fetch(`${process.env.PYTHON_API_URL || 'http://localhost:5000'}/api/analyze/text`, {
+    const pythonUrl = process.env.PYTHON_API_URL || 'http://localhost:8001';
+    const response = await fetch(`${pythonUrl}/predict`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -292,14 +293,20 @@ async function callPythonAnalysisAPI(text) {
       throw new Error(`API returned status ${response.status}`);
     }
 
-    const result = await response.json();
+    const data = await response.json();
+    const result = data.result;
+
+    if (!result) {
+      throw new Error('No result in API response');
+    }
+
     return {
       success: true,
-      toxicity_score: result.toxicity_score || 0,
-      categories: result.categories || {},
-      category: result.category || 'toxic',
-      confidence: result.confidence || 0.5,
-      model_version: result.model_version,
+      toxicity_score: (result.abuse_score || 0) * 100,
+      categories: result.category_hits || {},
+      category: result.abuse_type || 'toxic',
+      model_version: result.model_type || 'production_v3',
+      censored_text: result.censored_text || text,
     };
   } catch (error) {
     console.error('Error calling Python API:', error.message);
