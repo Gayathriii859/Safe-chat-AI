@@ -19,16 +19,27 @@ interface AnalysisResult {
     toxic_word_count: number;
   };
   predictions: {
-    cyberbullying: string;
     toxicity_score: number;
     toxicity_level: string;
-    language_type: string;
-    sentiment: string;
+    category: string;
+    categories: {
+      toxic: number;
+      severe_toxic: number;
+      insult: number;
+      threat: number;
+      obscene: number;
+      hate_speech: number;
+      cyberbullying: number;
+      harassment: number;
+      abuse: number;
+      identity_hate: number;
+    };
     confidence: number;
   };
   toxic_words: string[];
   highlighted_text: string;
   timestamp: string;
+  model_version: string;
 }
 
 const AnalyzePage = () => {

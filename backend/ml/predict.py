@@ -23,13 +23,14 @@ class ToxicityPredictor:
         is_loaded: Whether the model was successfully loaded
     """
     
-    def __init__(self, model_dir='backend/ml/models/toxicity_advanced'):
+    def __init__(self, model_dir='backend/ml/models/toxicity_comprehensive_10'):
         """
         Initialize the predictor and load the model.
         
         Args:
             model_dir: Path to directory containing model artifacts
-                      Defaults to 'backend/ml/models/toxicity_advanced' (trained on 138K samples from cyberbullying + toxicity datasets)
+                      Defaults to 'backend/ml/models/toxicity_comprehensive_10' (trained on 8 datasets with 140K+ samples)
+                      Falls back to toxicity_advanced (138K samples), then comprehensive, then v4
         """
         self.model_dir = model_dir
         self.model = None
@@ -38,19 +39,26 @@ class ToxicityPredictor:
         self.is_loaded = False
         self.error = None
         
-        # Try multiple possible paths for the model (advanced first, comprehensive, v4 fallback)
+        # Try multiple possible paths for the model (10-dataset first, advanced, comprehensive, v4 fallback)
         possible_paths = [
             model_dir,
+            # First priority: 10-dataset comprehensive model
+            'ml/models/toxicity_comprehensive_10/toxicity_10datasets',
+            './ml/models/toxicity_comprehensive_10/toxicity_10datasets',
+            'backend/ml/models/toxicity_comprehensive_10/toxicity_10datasets',
+            '../backend/ml/models/toxicity_comprehensive_10/toxicity_10datasets',
+            str(Path(__file__).parent / 'models' / 'toxicity_comprehensive_10' / 'toxicity_10datasets'),
+            # Second priority: Advanced integrated model
             'ml/models/toxicity_advanced/toxicity_advanced',  # When running from backend/
             './ml/models/toxicity_advanced/toxicity_advanced',
             'backend/ml/models/toxicity_advanced/toxicity_advanced',
             '../backend/ml/models/toxicity_advanced/toxicity_advanced',
             str(Path(__file__).parent / 'models' / 'toxicity_advanced' / 'toxicity_advanced'),  # Relative to this script
-            # Fallback to comprehensive if advanced not available
+            # Third priority: Comprehensive dataset model
             'ml/models/toxicity_comprehensive',
             './ml/models/toxicity_comprehensive',
             'backend/ml/models/toxicity_comprehensive',
-            # Fallback to v4 if comprehensive not available
+            # Fallback to v4
             'ml/models/toxicity_v4',
             './ml/models/toxicity_v4',
             'backend/ml/models/toxicity_v4',

@@ -674,9 +674,14 @@ app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'ad
     const pathModule = require('path');
     const fs = require('fs');
     
-    // Try to read from advanced model first, then fallback to comprehensive, then v4
-    let metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_advanced', 'toxicity_advanced', 'metadata.json');
-    let modelVersion = 'toxicity_advanced';
+    // Try to read from 10-dataset model first, then advanced, comprehensive, then v4
+    let metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_comprehensive_10', 'toxicity_10datasets', 'metadata.json');
+    let modelVersion = 'toxicity_10datasets';
+    
+    if (!fs.existsSync(metadataPath)) {
+      metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_advanced', 'toxicity_advanced', 'metadata.json');
+      modelVersion = 'toxicity_advanced';
+    }
     
     if (!fs.existsSync(metadataPath)) {
       metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_comprehensive', 'metadata.json');
@@ -697,18 +702,17 @@ app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'ad
     
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
     
-    // Calculate label distribution from actual training data
-    // Advanced model: 138529 total samples (60 cyberbullying + 115763 aggression + 24783 labeled_data)
-    // Label distribution: non-bullying 76%, bullying 24%
-    const totalSamples = 138529;
-    const labelDistribution = {
+    // Determine model-specific parameters based on version
+    let totalSamples = metadata.total_samples || 138529;
+    let datasetsUsed = metadata.datasets_combined || 3;
+    let labelDistribution = metadata.label_distribution || {
       'non-bullying': Math.round(totalSamples * 0.76),
       'bullying': Math.round(totalSamples * 0.24),
     };
     
     // Get model type from metadata
     const modelType = metadata.model_type || 'RandomForestClassifier with TF-IDF (200 trees)';
-    const modelTypeKey = 'ensemble_advanced';
+    const modelTypeKey = modelVersion === 'toxicity_10datasets' ? 'ensemble_10datasets' : 'ensemble_advanced';
     
     // Use actual classification report from metadata if available
     const classificationReport = metadata.classification_report || {
@@ -731,7 +735,7 @@ app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'ad
       version: modelVersion,
       created_at: metadata.trained_at,
       dataset_rows: totalSamples,
-      datasets_used: 3,  // cyberbullying, aggression, labeled_data
+      datasets_used: datasetsUsed,
       model_type: modelType,
       label_distribution: labelDistribution,
       best_model: modelTypeKey,
@@ -747,6 +751,9 @@ app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'ad
             [1731, 4937],   // FN, TP
           ],
           classification_report: classificationReport,
+          cv_f1_scores: metadata.cv_f1_scores,
+          cv_f1_mean: metadata.cv_f1_mean,
+          cv_f1_std: metadata.cv_f1_std,
           threshold: 0.5,
         }
       },
