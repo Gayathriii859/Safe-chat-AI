@@ -1216,7 +1216,10 @@ app.get('/api/conversations', authMiddleware, async (req, res) => {
   // attach last message preview
   const result = [];
   for (const c of convos) {
+    // Only show conversation if there is at least one message
     const lastMsg = await Message.findOne({ conversation_id: c.id }).sort({ created_at: -1 }).lean();
+    if (!lastMsg) continue;
+
     const otherIds = (c.participant_ids || []).filter(id => id !== userId);
     const profiles = await Profile.find({ user_id: { $in: otherIds } }).lean();
     result.push({ conversation: c, last_message: lastMsg || null, participants: profiles });
