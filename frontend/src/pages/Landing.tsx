@@ -194,30 +194,4 @@ const Landing = () => {
 };
 
 export default Landing;
-      <section className="container mx-auto px-4 py-20 text-center">
-        <div className="max-w-2xl mx-auto space-y-6">
-          <h3 className="text-3xl font-bold">Ready to Protect Your Community?</h3>
-          <p className="text-lg text-muted-foreground">
-            Join thousands of communities using AI-powered moderation to keep their spaces safe and welcoming.
-          </p>
-          {!user && (
-            <Link to="/auth">
-              <Button size="lg" className="shadow-glow">
-                Start Free Trial
-              </Button>
-            </Link>
-          )}
-        </div>
-      </section>
 
-      {/* Footer */}
-      <footer className="border-t border-border mt-20">
-        <div className="container mx-auto px-4 py-8 text-center text-muted-foreground">
-          <p>&copy; 2024 Safe Chat AI. All rights reserved.</p>
-        </div>
-      </footer>
-    </div>
-  );
-};
-
-export default Landing;
