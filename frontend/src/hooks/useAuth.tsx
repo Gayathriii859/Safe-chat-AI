@@ -6,21 +6,26 @@ import { useNavigate } from 'react-router-dom';
 const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
 
 interface AuthContextType {
-  user: { id: string; email?: string } | null;
+  user: { id: string; email?: string; username?: string } | null;
   session: { token?: string } | null;
   signIn: (email: string, password: string) => Promise<{ error?: string | null }>;
   signUp: (email: string, password: string, username: string) => Promise<{ error?: string | null }>;
   signOut: () => Promise<void>;
+  updateUser: (data: Partial<{ username: string; email: string }>) => void;
   loading: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
+  const [user, setUser] = useState<{ id: string; email?: string; username?: string } | null>(null);
   const [session, setSession] = useState<{ token?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
+
+  const updateUser = (data: Partial<{ username: string; email: string }>) => {
+    setUser(prev => prev ? { ...prev, ...data } : null);
+  };
 
   useEffect(() => {
     // Load session from window.storage token (backend JWT)
@@ -113,7 +118,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, signIn, signUp, signOut, loading }}>
+    <AuthContext.Provider value={{ user, session, signIn, signUp, signOut, updateUser, loading }}>
       {children}
     </AuthContext.Provider>
   );

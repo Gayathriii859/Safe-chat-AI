@@ -16,7 +16,6 @@ interface AnalysisResult {
   summary: {
     word_count: number;
     sentence_count: number;
-    toxic_word_count: number;
   };
   predictions: {
     toxicity_score: number;
@@ -34,7 +33,6 @@ interface AnalysisResult {
       abuse: number;
       identity_hate: number;
     };
-    confidence: number;
   };
   toxic_words: string[];
   highlighted_text: string;
@@ -45,7 +43,6 @@ interface AnalysisResult {
 const AnalyzePage = () => {
   const [activeTab, setActiveTab] = useState('analyze');
   const [text, setText] = useState('');
-  const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [history, setHistory] = useState<AnalysisResult[]>([]);
@@ -116,53 +113,6 @@ const AnalyzePage = () => {
       fetchHistory();
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Analysis failed';
-      setError(errorMsg);
-      toast({
-        title: 'Error',
-        description: errorMsg,
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const analyzeFile = async () => {
-    if (!file) {
-      setError('Please select a file to upload');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const token = await window.storage.getItem('token');
-      const res = await fetch(`${BACKEND_URL}/api/analyze/upload`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        body: formData,
-      });
-
-      if (!res.ok) {
-        throw new Error(`Upload failed: ${res.statusText}`);
-      }
-
-      const data = await res.json();
-      setResult(data);
-      setFile(null);
-      setActiveTab('results');
-      toast({
-        title: 'Success',
-        description: 'File analyzed successfully',
-      });
-      
-      fetchHistory();
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Upload failed';
       setError(errorMsg);
       toast({
         title: 'Error',
@@ -264,7 +214,7 @@ const AnalyzePage = () => {
 
           {/* Analyze Tab */}
           <TabsContent value="analyze" className="space-y-6 mt-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 gap-6">
               {/* Text Input */}
               <Card className="p-6 bg-white shadow-lg">
                 <h3 className="text-lg font-semibold mb-4 flex items-center">
@@ -290,39 +240,6 @@ const AnalyzePage = () => {
                   </Button>
                 </div>
               </Card>
-
-              {/* File Upload */}
-              <Card className="p-6 bg-white shadow-lg">
-                <h3 className="text-lg font-semibold mb-4 flex items-center">
-                  <Upload className="w-5 h-5 mr-2 text-green-500" />
-                  Upload File
-                </h3>
-                <div className="border-2 border-dashed border-slate-300 rounded-lg p-12 text-center hover:border-green-500 hover:bg-green-50 transition-all">
-                  <input
-                    type="file"
-                    onChange={(e) => setFile(e.target.files?.[0] || null)}
-                    accept=".txt,.docx,.pdf,.csv,.json"
-                    className="hidden"
-                    id="file-upload"
-                  />
-                  <label htmlFor="file-upload" className="cursor-pointer">
-                    <div className="text-4xl mb-2">📄</div>
-                    <p className="text-slate-700 font-medium">
-                      {file ? file.name : 'Click to upload or drag and drop'}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      TXT, DOCX, PDF, CSV, JSON
-                    </p>
-                  </label>
-                </div>
-                <Button
-                  onClick={analyzeFile}
-                  disabled={loading || !file}
-                  className="w-full mt-4 bg-green-600 hover:bg-green-700"
-                >
-                  {loading ? 'Uploading...' : 'Upload & Analyze'}
-                </Button>
-              </Card>
             </div>
 
             {error && (
@@ -340,7 +257,7 @@ const AnalyzePage = () => {
             {result && (
               <>
                 {/* Quick Summary */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <Card className="p-4 bg-gradient-to-br from-blue-50 to-blue-100 border-l-4 border-blue-500">
                     <p className="text-xs text-blue-600 font-bold uppercase">Words</p>
                     <p className="text-3xl font-bold text-blue-900">{result.summary.word_count}</p>
@@ -348,14 +265,6 @@ const AnalyzePage = () => {
                   <Card className="p-4 bg-gradient-to-br from-purple-50 to-purple-100 border-l-4 border-purple-500">
                     <p className="text-xs text-purple-600 font-bold uppercase">Sentences</p>
                     <p className="text-3xl font-bold text-purple-900">{result.summary.sentence_count}</p>
-                  </Card>
-                  <Card className="p-4 bg-gradient-to-br from-red-50 to-red-100 border-l-4 border-red-500">
-                    <p className="text-xs text-red-600 font-bold uppercase">Toxic Words</p>
-                    <p className="text-3xl font-bold text-red-900">{result.summary.toxic_word_count}</p>
-                  </Card>
-                  <Card className={`p-4 bg-gradient-to-br border-l-4 ${getToxicityColor(result.predictions.toxicity_score)}`}>
-                    <p className="text-xs font-bold uppercase opacity-75">Toxicity</p>
-                    <p className="text-3xl font-bold">{(result.predictions.toxicity_score * 100).toFixed(1)}%</p>
                   </Card>
                 </div>
 
@@ -397,16 +306,6 @@ const AnalyzePage = () => {
                         >
                           {result.predictions.sentiment}
                         </Badge>
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium text-slate-600 mb-1">Confidence Score</p>
-                        <div className="w-full bg-slate-200 rounded-full h-2">
-                          <div 
-                            className="bg-blue-600 h-2 rounded-full transition-all"
-                            style={{ width: `${result.predictions.confidence * 100}%` }}
-                          />
-                        </div>
-                        <p className="text-xs text-slate-600 mt-1">{(result.predictions.confidence * 100).toFixed(1)}%</p>
                       </div>
                     </div>
                   </div>

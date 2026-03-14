@@ -1455,7 +1455,6 @@ app.post('/api/analyze/text', authMiddleware, async (req, res) => {
       summary: {
         word_count: words.length,
         sentence_count: sentences.length,
-        toxic_word_count: toxic_words.length,
       },
       predictions: {
         cyberbullying: (predictedClass === 'hate_speech' || predictedClass === 'offensive_language') ? 'Bullying' : 'Not Bullying',
@@ -1463,7 +1462,6 @@ app.post('/api/analyze/text', authMiddleware, async (req, res) => {
         language_type: predictedClass,
         toxicity_level: predictedClass,
         sentiment: predictedClass === 'neutral' ? 'Positive' : 'Negative',
-        confidence: predictedConfidence,
       },
       toxic_words: toxic_words,
       highlighted_text: highlighted_text,
@@ -1501,147 +1499,6 @@ app.get('/api/analyze/history', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('Error fetching analysis history:', err);
     res.status(500).json({ error: err.message });
-  }
-});
-
-// Upload and analyze file
-app.post('/api/analyze/upload', authMiddleware, (req, res, next) => {
-  upload.single('file')(req, res, (err) => {
-    if (err) {
-      return res.status(400).json({ error: `Upload error: ${err.message}` });
-    }
-    next();
-  });
-}, async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ error: 'No file uploaded. Please select a file.' });
-    }
-
-    // Extract text from file (supporting multiple formats)
-    let text = '';
-    const fileName = req.file.originalname.toLowerCase();
-    const fileExt = path.extname(fileName).toLowerCase();
-    
-    try {
-      // Try to read the file as UTF-8 text
-      let fileContent = '';
-      try {
-        if (req.file.buffer) {
-          // In-memory buffer
-          fileContent = Buffer.isBuffer(req.file.buffer) ? req.file.buffer.toString('utf-8') : req.file.buffer;
-        } else if (req.file.path) {
-          // File saved to disk
-          fileContent = fs.readFileSync(req.file.path, 'utf-8');
-          // Clean up uploaded file after reading
-          try { fs.unlinkSync(req.file.path); } catch (e) {}
-        }
-      } catch (readErr) {
-        // If we can't read as UTF-8, provide specific guidance
-        if (fileExt === '.docx' || fileExt === '.pdf') {
-          return res.status(400).json({ 
-            error: `${fileExt.toUpperCase().substring(1)} files are not currently supported. Please convert to a text file (.txt) first.` 
-          });
-        }
-        throw readErr;
-      }
-      
-      text = fileContent.trim();
-    } catch (e) {
-      console.error('File reading error:', e);
-      // Clean up file if it exists
-      if (req.file.path) try { fs.unlinkSync(req.file.path); } catch (e) {}
-      return res.status(400).json({ error: `Could not read file content: ${e.message}` });
-    }
-
-    if (!text || text.length === 0) {
-      return res.status(400).json({ error: 'File is empty. Please upload a file with content.' });
-    }
-
-    if (text.length > 50000) {
-      return res.status(400).json({ error: 'File exceeds 50,000 character limit' });
-    }
-
-    const startTime = Date.now();
-    const analysis = await analyzeText(text);
-    const decision = deriveModerationDecision(analysis);
-    const processingTime = Date.now() - startTime;
-
-    const words = text.trim().split(/\s+/).filter(w => w.length > 0);
-    const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 0);
-    const wordLength = words.reduce((sum, w) => sum + w.length, 0);
-
-    const textAnalysis = new TextAnalysis({
-      id: uuidv4(),
-      user_id: req.user.id,
-      text,
-      text_length: text.length,
-      summary: {
-        total_words: words.length,
-        total_sentences: sentences.length,
-        toxic_word_count: 0,
-        avg_word_length: words.length > 0 ? (wordLength / words.length).toFixed(2) : 0,
-      },
-      predictions: {
-        cyberbullying_detected: decision.classification === 'cyberbullying',
-        toxicity_score: analysis.toxicity || 0,
-        toxicity_level: decision.classification || 'neutral',
-        language_type: analysis.language_type || 'neutral',
-        sentiment: analysis.sentiment || 'neutral',
-        detected_toxic_words: [],
-      },
-      confidence_scores: {
-        cyberbullying: analysis.confidence || 0,
-        toxicity: analysis.toxicity || 0,
-        language_type: 0.5,
-        sentiment: 0.5,
-        ensemble_confidence: analysis.confidence || 0,
-      },
-      model_details: {
-        random_forest_score: 0,
-        bert_score: 0,
-        ensemble_method: 'heuristic',
-        weights: {
-          random_forest: 0.4,
-          bert: 0.6,
-        },
-      },
-      processing_time_ms: processingTime,
-    });
-
-    await textAnalysis.save();
-
-    // Generate highlighted text with toxic words in red
-    const toxic_words = analysis.toxic_words || [];
-    let highlighted_text = text;
-    toxic_words.forEach(word => {
-      const regex = new RegExp(`(${word})`, 'gi');
-      highlighted_text = highlighted_text.replace(regex, '<span style="background-color: #ff6b6b; color: white; padding: 2px 4px; border-radius: 3px;">$1</span>');
-    });
-
-    // Transform to match frontend expectations
-    res.json({
-      id: textAnalysis.id,
-      text: textAnalysis.text,
-      summary: {
-        word_count: words.length,
-        sentence_count: sentences.length,
-        toxic_word_count: toxic_words.length,
-      },
-      predictions: {
-        cyberbullying: decision.classification === 'cyberbullying' ? 'Bullying' : 'Not Bullying',
-        toxicity_score: analysis.toxicity || 0,
-        language_type: analysis.language_type || 'neutral',
-        sentiment: analysis.sentiment || 'Neutral',
-        confidence: analysis.confidence || 0,
-      },
-      toxic_words: toxic_words,
-      highlighted_text: highlighted_text,
-      timestamp: new Date().toISOString(),
-    });
-  } catch (err) {
-    console.error('Error analyzing uploaded file:', err);
-    res.status(500).json({ error: `Analysis error: ${err.message}` });
   }
 });
 
