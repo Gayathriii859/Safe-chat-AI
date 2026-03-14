@@ -4,12 +4,14 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider, Outlet } from "react-router-dom";
 import { AuthProvider } from "./hooks/useAuth";
+import { ThemeProvider } from "./hooks/useTheme";
 import Landing from "./pages/Landing";
 import Chat from "./pages/Chat";
 import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 import MLMetrics from "./pages/MLMetrics";
 import AnalyzePage from "./pages/AnalyzePage";
+import ContentAnalyzer from "./components/ContentAnalyzer";
 import ModeratorPanel from "./pages/ModeratorPanel";
 import AdminPanel from "./pages/AdminPanel";
 import Profile from "./pages/Profile";
@@ -28,6 +30,7 @@ const routes = [
       { path: '/dashboard', element: <Dashboard /> },
       { path: '/ml-metrics', element: <MLMetrics /> },
       { path: '/analyze', element: <AnalyzePage /> },
+      { path: '/content-analyzer', element: <ContentAnalyzer /> },
       { path: '/moderator', element: <ModeratorPanel /> },
       { path: '/admin', element: <AdminPanel /> },
       { path: '/profile', element: <Profile /> },
@@ -44,19 +47,21 @@ const router = createBrowserRouter(routes, {
 });
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <RouterProvider
-        router={router}
-        future={{
-          v7_startTransition: true,
-          v7_relativeSplatPath: true,
-        }}
-      />
-    </TooltipProvider>
-  </QueryClientProvider>
+  <ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <RouterProvider
+          router={router}
+          future={{
+            v7_startTransition: true,
+            v7_relativeSplatPath: true,
+          }}
+        />
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ThemeProvider>
 );
 
 export default App;

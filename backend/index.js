@@ -21,6 +21,7 @@ const ModerationAlert = require('./models/moderation_alert');
 const TextAnalysis = require('./models/text_analysis');
 const ToxicFlaggedMessage = require('./models/toxic_flagged_message');
 const toxicityAlertsRouter = require('./routes/toxicityAlerts');
+const contentAnalysisRouter = require('./routes/contentAnalysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 
 const app = express();
@@ -1628,5 +1629,8 @@ app.post('/api/analyze/export-pdf', authMiddleware, async (req, res) => {
 
 // Toxicity alerts API routes (for email notifications and toxic message flagging)
 app.use('/api', toxicityAlertsRouter);
+
+// Content analysis API routes (for file uploads and text analysis)
+app.use('/api', contentAnalysisRouter);
 
 server.listen(PORT, () => console.log('Backend listening on', PORT));
