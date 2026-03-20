@@ -1,0 +1,177 @@
+const jwt = require('jsonwebtoken');
+const User = require('../models/user');
+
+// ===== SECURITY FIX: JWT SECRET VALIDATION =====
+// CRITICAL: Remove hardcoded defaults and require explicit configuration
+const JWT_SECRET = process.env.JWT_SECRET;
+const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET;
+const JWT_EXPIRE = process.env.JWT_EXPIRE || '15m';
+const REFRESH_TOKEN_EXPIRE = process.env.REFRESH_TOKEN_EXPIRE || '7d';
+
+// Validate secrets on startup
+if (!JWT_SECRET) {
+  console.error('❌ FATAL: JWT_SECRET environment variable is required');
+  console.error('   Generate with: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"');
+  process.exit(1);
+}
+
+if (!REFRESH_TOKEN_SECRET) {
+  console.error('❌ FATAL: REFRESH_TOKEN_SECRET environment variable is required');
+  console.error('   Must be different from JWT_SECRET');
+  process.exit(1);
+}
+
+if (JWT_SECRET.length < 32) {
+  console.error('❌ FATAL: JWT_SECRET must be at least 32 characters (use a strong random secret)');
+  process.exit(1);
+}
+
+if (REFRESH_TOKEN_SECRET.length < 32) {
+  console.error('❌ FATAL: REFRESH_TOKEN_SECRET must be at least 32 characters');
+  process.exit(1);
+}
+
+if (JWT_SECRET === REFRESH_TOKEN_SECRET) {
+  console.error('❌ FATAL: JWT_SECRET and REFRESH_TOKEN_SECRET must be different');
+  process.exit(1);
+}
+
+/**
+ * Generate JWT Access Token (short-lived)
+ */
+const generateAccessToken = (userId) => {
+  return jwt.sign(
+    { userId, type: 'access' },
+    JWT_SECRET,
+    { expiresIn: JWT_EXPIRE }
+  );
+};
+
+/**
+ * Generate JWT Refresh Token (long-lived) - Uses separate secret
+ */
+const generateRefreshToken = (userId) => {
+  return jwt.sign(
+    { userId, type: 'refresh' },
+    REFRESH_TOKEN_SECRET,
+    { expiresIn: REFRESH_TOKEN_EXPIRE }
+  );
+};
+
+/**
+ * Verify JWT Token - Uses appropriate secret for token type
+ */
+const verifyToken = (token, type = 'access') => {
+  try {
+    const secret = type === 'refresh' ? REFRESH_TOKEN_SECRET : JWT_SECRET;
+    return jwt.verify(token, secret);
+  } catch (error) {
+    return null;
+  }
+};
+
+/**
+ * Authentication Middleware - Verify JWT Token
+ */
+const authenticate = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+
+    if (!token) {
+      return res.status(401).json({ error: 'No token provided' });
+    }
+
+    const decoded = verifyToken(token, 'access');
+    if (!decoded) {
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+
+    const user = await User.findById(decoded.userId);
+    if (!user || !user.isActive) {
+      return res.status(401).json({ error: 'User not found or inactive' });
+    }
+
+    // Update last activity
+    user.lastActivityAt = new Date();
+    await user.save();
+
+    req.user = user;
+    next();
+  } catch (error) {
+    console.error('Auth error:', error);
+    return res.status(401).json({ error: 'Authentication failed' });
+  }
+};
+
+/**
+ * Authorization Middleware - Check User Role
+ */
+const authorize = (...allowedRoles) => {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({ 
+        error: `Access denied. Required roles: ${allowedRoles.join(', ')}` 
+      });
+    }
+
+    next();
+  };
+};
+
+/**
+ * Permission Checker Middleware
+ */
+const checkPermission = (requiredPermission) => {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+
+    if (!req.user.permissions?.includes(requiredPermission) && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Permission denied' });
+    }
+
+    next();
+  };
+};
+
+/**
+ * Optional Auth Middleware
+ */
+const optionalAuth = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(' ')[1];
+    
+    if (token) {
+      const decoded = verifyToken(token, 'access');
+      if (decoded) {
+        const user = await User.findById(decoded.userId);
+        if (user?.isActive) {
+          req.user = user;
+        }
+      }
+    }
+    
+    next();
+  } catch (error) {
+    console.error('Optional auth error:', error);
+    next(); // Continue without user
+  }
+};
+
+module.exports = {
+  generateAccessToken,
+  generateRefreshToken,
+  verifyToken,
+  authenticate,
+  authorize,
+  checkPermission,
+  optionalAuth,
+  JWT_SECRET,
+  JWT_EXPIRE,
+  REFRESH_TOKEN_EXPIRE
+};

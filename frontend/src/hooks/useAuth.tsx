@@ -10,6 +10,7 @@ interface AuthContextType {
   session: { token?: string } | null;
   signIn: (email: string, password: string) => Promise<{ error?: string | null }>;
   signUp: (email: string, password: string, username: string) => Promise<{ error?: string | null }>;
+  signInWithGoogle: (googleToken: string) => Promise<{ error?: string | null }>;
   signOut: () => Promise<void>;
   updateUser: (data: Partial<{ username: string; email: string }>) => void;
   loading: boolean;
@@ -106,6 +107,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const signInWithGoogle = async (googleToken: string) => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ googleToken }),
+      });
+      const data = await res.json();
+      if (data?.token) {
+        await window.storage.setItem('token', data.token);
+        setUser(data.user);
+        setSession({ token: data.token });
+        navigate('/');
+        return { error: null };
+      }
+      return { error: data?.error || 'Google sign in failed' };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
   const signOut = async () => {
     try {
       await window.storage.removeItem('token');
@@ -118,7 +140,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, signIn, signUp, signOut, updateUser, loading }}>
+    <AuthContext.Provider value={{ user, session, signIn, signUp, signInWithGoogle, signOut, updateUser, loading }}>
       {children}
     </AuthContext.Provider>
   );

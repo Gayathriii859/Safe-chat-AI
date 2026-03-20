@@ -48,11 +48,17 @@ const toxicFlaggedMessageSchema = new mongoose.Schema({
   updated_at: { type: Date, default: Date.now },
 });
 
-// Index for efficient querying
-toxicFlaggedMessageSchema.index({ created_at: -1 });
-toxicFlaggedMessageSchema.index({ user_id: 1 });
-toxicFlaggedMessageSchema.index({ message_id: 1 });
-toxicFlaggedMessageSchema.index({ moderation_status: 1 });
-toxicFlaggedMessageSchema.index({ toxicity_score: -1 });
+// ===== DATABASE INDEXES =====
+// Index for efficient querying - both existing and new optimizations
+toxicFlaggedMessageSchema.index({ id: 1 }, { unique: true }); // Unique constraint on message ID
+toxicFlaggedMessageSchema.index({ created_at: -1 }); // Sorting by creation date
+toxicFlaggedMessageSchema.index({ user_id: 1 }); // User-specific queries
+toxicFlaggedMessageSchema.index({ message_id: 1 }); // Message lookups
+toxicFlaggedMessageSchema.index({ conversation_id: 1 }); // Conversation-level queries
+toxicFlaggedMessageSchema.index({ moderation_status: 1 }); // Filtering by status
+toxicFlaggedMessageSchema.index({ toxicity_score: -1 }); // Sorting by severity
+toxicFlaggedMessageSchema.index({ moderation_status: 1, created_at: -1 }); // Compound index for pending reviews
+toxicFlaggedMessageSchema.index({ user_id: 1, moderation_status: 1 }); // User alerts by status
+toxicFlaggedMessageSchema.index({ primary_category: 1, moderation_status: 1 }); // Category filtering
 
 module.exports = mongoose.model('ToxicFlaggedMessage', toxicFlaggedMessageSchema);

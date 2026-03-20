@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { Card } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -285,9 +286,16 @@ const AnalyzePage = () => {
                 {/* Highlighted Text */}
                 <Card className="p-6 bg-white shadow-lg">
                   <h3 className="text-lg font-bold mb-4">📄 Text with Highlights</h3>
+                  {/* ===== SECURITY FIX: HTML Sanitization for XSS Prevention ===== */}
                   <div 
                     className="p-4 bg-slate-50 rounded-lg font-serif text-slate-900 leading-relaxed border border-slate-200 overflow-x-auto"
-                    dangerouslySetInnerHTML={{ __html: result.highlighted_text }}
+                    dangerouslySetInnerHTML={{ 
+                      __html: DOMPurify.sanitize(result.highlighted_text, {
+                        ALLOWED_TAGS: ['mark', 'span', 'strong', 'em', 'b', 'i', 'br', 'p'],
+                        ALLOWED_ATTR: ['class', 'style'],
+                        KEEP_CONTENT: true
+                      })
+                    }}
                   />
                 </Card>
 

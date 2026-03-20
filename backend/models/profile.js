@@ -19,4 +19,12 @@ const profileSchema = new mongoose.Schema({
   },
 });
 
+// ===== DATABASE INDEXES =====
+// Add indexes on frequently queried fields to improve query performance
+profileSchema.index({ user_id: 1 }, { unique: true }); // Unique constraint on user_id
+profileSchema.index({ username: 1 }, { unique: true, sparse: true }); // Unique constraint on username
+profileSchema.index({ guardian_user_id: 1 }, { sparse: true }); // For finding profiles by guardian
+profileSchema.index({ created_at: -1 }); // For sorting profiles by creation time
+profileSchema.index({ roles: 1 }); // For role-based queries
+
 module.exports = mongoose.model('Profile', profileSchema);

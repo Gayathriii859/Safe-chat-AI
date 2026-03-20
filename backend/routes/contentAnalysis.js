@@ -6,7 +6,22 @@
 
 const express = require("express");
 const router = express.Router();
+const rateLimit = require("express-rate-limit");
 const { performToxicityAnalysis } = require("../services/toxicMessageHandler");
+
+// ===== SECURITY FIX: Rate limiting for analysis endpoint =====
+// HIGH: Prevent DoS attacks on ML model
+const analysisLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 20, // 20 requests per minute
+  keyGenerator: (req) => {
+    // Use authenticated user ID if available, fall back to IP
+    return req.user?.id || req.ip;
+  },
+  message: 'Too many analysis requests, please try again in a few minutes',
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 /**
  * POST /api/analyze/content
@@ -18,7 +33,7 @@ const { performToxicityAnalysis } = require("../services/toxicMessageHandler");
  *   context?: string (e.g., "chat", "comment", "post", "feedback")
  * }
  */
-router.post("/analyze/content", async (req, res) => {
+router.post("/analyze/content", analysisLimiter, async (req, res) => {
   try {
     const { text, mode = "moderate", context = "content" } = req.body;
 

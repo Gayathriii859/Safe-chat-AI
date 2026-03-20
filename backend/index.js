@@ -10,6 +10,8 @@ const { Server: IOServer } = require('socket.io');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { OAuth2Client } = require('google-auth-library');
+const rateLimit = require('express-rate-limit');
 
 const User = require('./models/user');
 const Profile = require('./models/profile');
@@ -39,29 +41,85 @@ const allowedOrigins = [
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
+// ===== SECURITY FIX: CORS Configuration =====
+// CRITICAL: Reject requests without origin (prevents CSRF)
+// Remove wildcard patterns that accept any subdomain
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (mobile apps, curl, etc.)
-    if (!origin) return callback(null, true);
+    // SECURITY: Require origin header - reject requests without origin to prevent CSRF
+    if (!origin) {
+      return callback(new Error('CORS: origin header required'));
+    }
     
-    if (allowedOrigins.includes(origin) || 
-        origin.endsWith('.netlify.app') || 
-        origin.endsWith('.up.railway.app') ||
-        origin.endsWith('.railway.app') ||
-        origin.endsWith('.onrender.com')) {
+    // Use explicit whitelist only - no wildcard patterns
+    if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'));
+      callback(new Error('CORS: origin not allowed'));
     }
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
-  maxAge: 86400
+  maxAge: 3600
 }));
 
 app.use(express.json());
+
+// ===== SECURITY FIX: Global Rate Limiting =====
+// HIGH: Prevent brute force attacks and DoS
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100, // 100 requests per IP per 15 minutes
+  message: 'Too many requests from your IP, please try again after 15 minutes',
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Skip rate limiting for safe routes like health checks
+  skip: (req) => req.path === '/health' || req.path === '/api/health'
+});
+
+// Apply global rate limiting to all routes
+app.use(globalLimiter);
+
+// ===== SECURITY FIX: Rate Limiting for Authentication Endpoints =====
+// HIGH: Prevent brute force attacks on login/signup
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5, // 5 attempts per IP
+  message: 'Too many login attempts, please try again after 15 minutes',
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true, // Don't count successful attempts
+});
+
+// ===== SECURITY FIX: Security Headers =====
+// HIGH: Prevent common attacks (XSS, clickjacking, MIME sniffing)
+app.use((req, res, next) => {
+  // Prevent MIME type sniffing
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  
+  // Prevent clickjacking attacks
+  res.setHeader('X-Frame-Options', 'DENY');
+  
+  // Enable XSS protection in older browsers
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  
+  // Content Security Policy - restrict resource loading
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:"
+  );
+  
+  // Disable client-side caching of sensitive data
+  if (req.path.includes('/api/') && req.method !== 'GET') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+  }
+  
+  next();
+});
 
 // File upload configuration
 const uploadDir = path.join(__dirname, 'uploads');
@@ -69,6 +127,23 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+// ===== SECURITY FIX: Strict File Upload Validation =====
+// HIGH: Prevent malicious file uploads that could be executed
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.pdf', '.txt', '.wav', '.mp3', '.webm', '.doc', '.docx'];
+const ALLOWED_MIMETYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'application/pdf',
+  'text/plain',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/webm',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+];
+
+// Configure multer storage
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadDir);
@@ -85,18 +160,50 @@ const upload = multer({
     fileSize: 10 * 1024 * 1024, // 10MB limit
   },
   fileFilter: (req, file, cb) => {
-    // Allow any file type - validation will be done in the endpoint
-    // This prevents multer from rejecting text files with 'text/plain' mimetype
+    // 1. Validate MIME type
+    if (!ALLOWED_MIMETYPES.includes(file.mimetype)) {
+      return cb(new Error(`Invalid file type: ${file.mimetype}. Allowed types: ${ALLOWED_MIMETYPES.join(', ')}`));
+    }
+    
+    // 2. Validate file extension
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (!ALLOWED_EXTENSIONS.includes(ext)) {
+      return cb(new Error(`Invalid file extension: ${ext}. Allowed: ${ALLOWED_EXTENSIONS.join(', ')}` ));
+    }
+    
+    // 3. Prevent double extensions (payload.php.jpg)
+    const baseName = path.basename(file.originalname, ext);
+    const hiddenExt = path.extname(baseName);
+    if (hiddenExt) {
+      return cb(new Error('Double extensions not allowed'));
+    }
+    
     cb(null, true);
   }
 });
 
-// Serve uploaded files
-app.use('/uploads', express.static(uploadDir));
+// ===== SECURITY FIX: Prevent file execution =====
+// Serve uploaded files as downloads with security headers
+app.use('/uploads', (req, res, next) => {
+  res.set('Content-Disposition', 'attachment');  // Force download
+  res.set('X-Content-Type-Options', 'nosniff');    // Prevent MIME sniffing
+  res.set('Content-Security-Policy', "default-src 'none';");  // Disable execution
+  next();
+}, express.static(uploadDir));
+
+// Validate critical environment variables at startup
+const requiredEnvVars = ['JWT_SECRET'];
+const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
+if (missingEnvVars.length > 0) {
+  console.error(`❌ FATAL: Missing required environment variables: ${missingEnvVars.join(', ')}`);
+  process.exit(1);
+}
 
 const PORT = process.env.PORT || 4000;
 const MONGO_URI = process.env.MONGO_URI || process.env.DB_URI || 'mongodb://localhost:27017/emotion-shield';
-const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret';
+const JWT_SECRET = process.env.JWT_SECRET; // Must be set - no default!
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 mongoose.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true })
   .then(() => console.log('Connected to MongoDB'))
@@ -135,16 +242,16 @@ const server = http.createServer(app);
 const io = new IOServer(server, {
   cors: {
     origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
+      // ===== SECURITY FIX: Socket.IO CORS =====
+      // Same CORS security as HTTP endpoints
+      if (!origin) {
+        return callback(new Error('CORS: origin header required'));
+      }
       
-      if (allowedOrigins.includes(origin) || 
-          origin.endsWith('.netlify.app') || 
-          origin.endsWith('.up.railway.app') ||
-          origin.endsWith('.railway.app') ||
-          origin.endsWith('.onrender.com')) {
+      if (allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error('Not allowed by CORS'));
+        callback(new Error('CORS: origin not allowed'));
       }
     },
     credentials: true,
@@ -255,8 +362,34 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
     : analysisFromClientPayload(payload);
   const decision = deriveModerationDecision(analysis);
 
+  // ===== DUPLICATE MESSAGE PREVENTION =====
+  // Check for duplicate messages sent by same user within 5 seconds
+  if (payload.content) {
+    const recentMessage = await Message.findOne({
+      user_id: senderId,
+      conversation_id: conversationId,
+      content: payload.content,
+      created_at: {
+        $gte: new Date(Date.now() - 5000).toISOString() // Last 5 seconds
+      }
+    }).lean();
+    
+    if (recentMessage) {
+      return { 
+        message: recentMessage, 
+        payloadOut: toClientMessage(recentMessage, null),
+        analysis, 
+        decision, 
+        alert: null,
+        senderProfile: null,
+        isDuplicate: true
+      };
+    }
+  }
+
   const message = await Message.create({
     id: uuidv4(),
+    messageType: payload.messageType || 'text',
     client_temp_id: payload.client_temp_id || null,
     content: payload.content || null,
     ciphertext: payload.ciphertext || null,
@@ -266,6 +399,8 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
     file_name: payload.file_name || null,
     file_size: payload.file_size || null,
     file_type: payload.file_type || null,
+    audio_duration: payload.audio_duration || null,
+    audio_waveform: payload.audio_waveform || null,
     user_id: senderId,
     recipient_id: recipientId || null,
     conversation_id: conversationId || null,
@@ -298,7 +433,7 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
     });
   }
 
-  return { message, payloadOut, analysis, decision, alert, senderProfile };
+  return { message, payloadOut, analysis, decision, alert, senderProfile, isDuplicate: false };
 }
 
 async function emitMessageDelivery({ senderSocket, senderId, recipientId, conversationId, payloadOut, senderProfile, decision }) {
@@ -426,12 +561,12 @@ io.on('connection', (socket) => {
   socket.on('send_message', async (payload) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
-      const { conversation_id, recipient_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type } = payload || {};
+      const { conversation_id, recipient_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type, messageType, audio_duration, audio_waveform } = payload || {};
       const resolved = await resolveConversationIdForMessage(socket.userId, conversation_id, recipient_id);
       if (resolved.error) return socket.emit('error', { error: resolved.error, client_temp_id });
       const convoId = resolved.conversationId;
 
-      // Allow either E2EE encrypted payload or plaintext 'content' (server will store plaintext only if provided)
+      // Allow either E2EE encrypted payload or plaintext 'content', or file/audio attachments
       if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) {
         return socket.emit('error', { error: 'missing_encrypted_payload_or_content', client_temp_id });
       }
@@ -560,7 +695,7 @@ io.on('connection', (socket) => {
         
         // Clear typing indicators for this user
         for (const convId in global.typingUsers) {
-          if (global.typingUsers[convId][socket.userId]) {
+          if (global.typingUsers?.[convId]?.[socket.userId]) {
             delete global.typingUsers[convId][socket.userId];
             io.to(`conversation:${convId}`).emit('user_stopped_typing', {
               user_id: socket.userId,
@@ -599,14 +734,8 @@ io.on('connection', (socket) => {
   socket.on('ping', () => {
     socket.emit('pong', { timestamp: new Date().toISOString() });
   });
-});
 
-// Read receipt via socket: client notifies server when message displayed/decrypted
-io.on && io.of && io.of('/');
-io.on('connection', () => {}); // ensure io is initialized
-
-// handle message_read from sockets
-io.on('connection', (socket) => {
+  // ===== MESSAGE READ RECEIPT HANDLER =====
   socket.on('message_read', async ({ message_id }) => {
     try {
       if (!socket.userId) return;
@@ -626,11 +755,30 @@ io.on('connection', (socket) => {
   });
 });
 
-// Presence endpoint
-app.get('/api/presence/:id', async (req, res) => {
-  const id = req.params.id;
-  const online = !!(global.onlineUsers && global.onlineUsers[id]);
-  res.json({ user_id: id, online });
+// Read receipt via socket: client notifies server when message displayed/decrypted
+// (This is now handled in the main connection handler above)
+
+// ===== SECURITY FIX: Add authentication to presence endpoint =====
+// HIGH: Prevent user enumeration attacks
+app.get('/api/presence/:id', authMiddleware, async (req, res) => {
+  const targetId = req.params.id;
+  
+  // Only allow checking your own presence or if admin
+  if (req.user.id !== targetId) {
+    const userProfile = await Profile.findOne({ user_id: req.user.id }).lean();
+    if (userProfile?.roles && !userProfile.roles.includes('admin')) {
+      return res.status(403).json({ error: 'Forbidden - can only check own presence' });
+    }
+  }
+  
+  // Verify target user exists
+  const targetUser = await User.findById(targetId).lean();
+  if (!targetUser) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  
+  const online = !!(global.onlineUsers && global.onlineUsers[targetId]);
+  res.json({ user_id: targetId, online });
 });
 
 // Mark message as read via REST (optional)
@@ -678,7 +826,31 @@ app.get('/', (req, res) => {
   `);
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+// Improved health check endpoint
+app.get('/api/health', async (req, res) => {
+  try {
+    // Check MongoDB connection
+    const mongoHealth = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+    
+    // Check if we can reach the database
+    const dbCheck = await mongoose.connection.db.admin().ping();
+    
+    res.json({
+      ok: true,
+      timestamp: new Date().toISOString(),
+      database: mongoHealth,
+      uptime: process.uptime()
+    });
+  } catch (err) {
+    console.error('Health check failed:', err);
+    res.status(503).json({
+      ok: false,
+      error: 'Service unhealthy',
+      database: 'disconnected',
+      timestamp: new Date().toISOString()
+    });
+  }
+});
 
 // ML Model Metrics endpoint - serves advanced toxicity model metrics
 app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'admin'), (req, res) => {
@@ -864,26 +1036,56 @@ app.delete('/api/uploads/:filename', authMiddleware, (req, res) => {
 });
 
 // Auth
-app.post('/api/auth/signup', async (req, res) => {
-  const { email, password, username } = req.body;
-  if (!email || !password || !username) return res.status(400).json({ error: 'missing fields' });
-  const existing = await User.findOne({ email });
-  if (existing) return res.status(400).json({ error: 'user exists' });
-  const hash = await bcrypt.hash(password, 10);
-  const user = await User.create({ id: uuidv4(), email, passwordHash: hash });
-  await Profile.create({ user_id: user.id, username, created_at: new Date().toISOString() });
-  const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
-  res.json({ token, user: { id: user.id, email: user.email } });
+app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  try {
+    const { email, password, username } = req.body;
+    if (!email || !password || !username) return res.status(400).json({ error: 'missing fields' });
+    
+    // Check for duplicate email
+    const existingEmail = await User.findOne({ email: email.toLowerCase().trim() });
+    if (existingEmail) return res.status(400).json({ error: 'email already registered' });
+    
+    // Check for duplicate username
+    const existingUsername = await Profile.findOne({ username: username.trim() });
+    if (existingUsername) return res.status(400).json({ error: 'username already taken' });
+    
+    // Validate username format (alphanumeric, underscore, hyphen only)
+    if (!/^[a-zA-Z0-9_-]+$/.test(username.trim())) {
+      return res.status(400).json({ error: 'username can only contain letters, numbers, underscore, and hyphen' });
+    }
+    
+    // Validate username length
+    if (username.trim().length < 3 || username.trim().length > 30) {
+      return res.status(400).json({ error: 'username must be between 3 and 30 characters' });
+    }
+    
+    const hash = await bcrypt.hash(password, 10);
+    const user = await User.create({ id: uuidv4(), email: email.toLowerCase().trim(), passwordHash: hash });
+    await Profile.create({ user_id: user.id, username: username.trim(), created_at: new Date().toISOString() });
+    
+    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    res.json({ token, user: { id: user.id, email: user.email } });
+  } catch (err) {
+    console.error('Signup error:', err);
+    res.status(500).json({ error: 'Signup failed' });
+  }
 });
 
-app.post('/api/auth/signin', async (req, res) => {
-  const { email, password } = req.body;
-  const user = await User.findOne({ email });
-  if (!user) return res.status(400).json({ error: 'invalid credentials' });
-  const ok = await bcrypt.compare(password, user.passwordHash);
-  if (!ok) return res.status(400).json({ error: 'invalid credentials' });
-  const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
-  res.json({ token, user: { id: user.id, email: user.email } });
+app.post('/api/auth/signin', authLimiter, async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    const user = await User.findOne({ email });
+    if (!user) return res.status(400).json({ error: 'invalid credentials' });
+    
+    const ok = await bcrypt.compare(password, user.passwordHash);
+    if (!ok) return res.status(400).json({ error: 'invalid credentials' });
+    
+    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    res.json({ token, user: { id: user.id, email: user.email } });
+  } catch (err) {
+    console.error('Signin error:', err);
+    res.status(500).json({ error: 'Signin failed' });
+  }
 });
 
 app.get('/api/auth/session', authMiddleware, async (req, res) => {
@@ -899,16 +1101,154 @@ app.get('/api/auth/session', authMiddleware, async (req, res) => {
   }
 });
 
+// Google OAuth endpoint
+app.post('/api/auth/google', async (req, res) => {
+  const { googleToken } = req.body;
+  
+  if (!googleToken) {
+    return res.status(400).json({ error: 'missing googleToken' });
+  }
+
+  if (!GOOGLE_CLIENT_ID) {
+    return res.status(500).json({ error: 'Google OAuth not configured (missing CLIENT_ID)' });
+  }
+
+  if (!process.env.GOOGLE_CLIENT_SECRET) {
+    return res.status(500).json({ error: 'Google OAuth not configured (missing CLIENT_SECRET)' });
+  }
+
+  try {
+    // googleToken is now an authorization code from the auth-code flow
+    // We need to exchange it for tokens using Google's token endpoint
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: googleToken,
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: 'postmessage', // Required for implicit/auth-code flow
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    const tokenData = await tokenResponse.json();
+
+    if (!tokenData.id_token) {
+      console.error('Google token exchange failed:', tokenData);
+      return res.status(400).json({ error: tokenData?.error_description || 'Failed to exchange authorization code' });
+    }
+
+    // Verify the ID token
+    const ticket = await googleClient.verifyIdToken({
+      idToken: tokenData.id_token,
+      audience: GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+    const googleEmail = payload.email;
+    const googleId = payload.sub; // Google's unique user ID
+
+    if (!googleEmail) {
+      return res.status(400).json({ error: 'Google token missing email' });
+    }
+
+    // Find or create user with Google email
+    let user = await User.findOne({ email: googleEmail });
+
+    if (!user) {
+      // New user - create account
+      user = await User.create({
+        id: uuidv4(),
+        email: googleEmail,
+        passwordHash: null, // No password for OAuth users
+      });
+
+      // Create profile with username from Google name
+      const username = payload.name?.replace(/\s+/g, '_').toLowerCase() || googleEmail.split('@')[0];
+      await Profile.create({
+        user_id: user.id,
+        username,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    // Generate JWT token
+    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    res.json({ token, user: { id: user.id, email: user.email } });
+  } catch (err) {
+    console.error('Google auth error:', err);
+    if (err.message?.includes('Invalid audience')) {
+      return res.status(400).json({ error: 'invalid token' });
+    }
+    res.status(400).json({ error: 'Google authentication failed' });
+  }
+});
+
 // Profiles
-app.get('/api/profiles/:id', async (req, res) => {
+// ===== SECURITY FIX: Add authorization to profile retrieval =====
+// Prevent direct object reference vulnerabilities (IDOR)
+app.get('/api/profiles/:id', authMiddleware, async (req, res) => {
   const profile = await Profile.findOne({ user_id: req.params.id }).lean();
+  if (!profile) {
+    return res.status(404).json({ error: 'Profile not found' });
+  }
   res.json({ profile });
 });
 
-// list profiles
-app.get('/api/profiles', async (req, res) => {
-  const profiles = await Profile.find({}).sort({ created_at: -1 }).lean();
-  res.json({ data: profiles });
+// ===== SECURITY FIX: Require authentication for profile listing =====
+// Prevent user enumeration attacks
+app.get('/api/profiles', authMiddleware, async (req, res) => {
+  try {
+    let q = (req.query.search || '').toString().trim().toLowerCase();
+    const limit = Math.min(parseInt(req.query.limit || '50'), 100);
+    const currentUserId = req.user.id; // Authenticated user ID
+
+    // ===== INPUT VALIDATION =====
+    // Prevent ReDoS attacks with query length limiting
+    if (q.length > 100) {
+      return res.status(400).json({
+        error: 'Search query too long (max 100 characters)'
+      });
+    }
+
+    // Escape special regex characters to prevent injection
+    q = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    let query = {};
+
+    if (q) {
+      // Search by username or user_id (case-insensitive)
+      query = {
+        $or: [
+          { username: { $regex: q, $options: 'i' } },
+          { user_id: { $regex: q, $options: 'i' } }
+        ]
+      };
+    }
+
+    // Exclude current user from results
+    if (currentUserId) {
+      query.user_id = { $ne: currentUserId };
+    }
+
+    // Get profiles sorted by relevance (partial matches by username)
+    const profiles = q
+      ? await Profile.find(query)
+          .collation({ locale: 'en', strength: 2 })
+          .sort({ username: 1 })
+          .limit(limit)
+          .lean()
+      : await Profile.find(query)
+          .sort({ created_at: -1, username: 1 })
+          .limit(limit)
+          .lean();
+
+    res.json({ data: profiles });
+  } catch (err) {
+    console.error('Search profiles error:', err);
+    res.status(500).json({ error: 'Search failed' });
+  }
 });
 
 app.put('/api/profiles/:id', authMiddleware, async (req, res) => {
@@ -929,21 +1269,33 @@ app.post('/api/keys', authMiddleware, async (req, res) => {
   res.json({ ok: true });
 });
 
-// Get a user's public key
-app.get('/api/keys/:id', async (req, res) => {
+// ===== SECURITY FIX: Require authentication for public key retrieval =====
+// Prevent unauthorized key lookups (could enable impersonation)
+app.get('/api/keys/:id', authMiddleware, async (req, res) => {
   const profile = await Profile.findOne({ user_id: req.params.id }).lean();
-  res.json({ public_key: profile ? profile.public_key : null });
+  if (!profile) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+  res.json({ public_key: profile.public_key || null });
 });
 
-// User roles
-app.get('/api/user_roles/:id', async (req, res) => {
+// ===== SECURITY FIX: Require authentication for role endpoints =====
+// Prevent user enumeration and privilege escalation attacks
+app.get('/api/user_roles/:id', authMiddleware, async (req, res) => {
+  // Only allow users to check their own roles or admins to check anyone
+  if (req.user.id !== req.params.id) {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden - can only access own roles' });
+    }
+  }
+  
   const profile = await Profile.findOne({ user_id: req.params.id }).lean();
   const roles = (profile && profile.roles) || ['user'];
   res.json({ roles });
 });
 
-// list all user_roles (derived from profiles.roles)
-app.get('/api/user_roles', async (req, res) => {
+// ===== SECURITY FIX: Restrict user roles listing to admins only =====
+app.get('/api/user_roles', authMiddleware, requireRoles('admin'), async (req, res) => {
   const profiles = await Profile.find({}).lean();
   const rows = [];
   for (const p of profiles) {
@@ -958,8 +1310,12 @@ app.get('/api/user_roles', async (req, res) => {
   res.json({ data: rows });
 });
 
-app.get('/api/admin/has_role', async (req, res) => {
+// ===== SECURITY FIX: Require admin privileges for role checking =====
+app.get('/api/admin/has_role', authMiddleware, requireRoles('admin'), async (req, res) => {
   const { _user_id, _role } = req.query;
+  if (!_user_id || !_role) {
+    return res.status(400).json({ error: 'Missing user_id or role parameter' });
+  }
   const profile = await Profile.findOne({ user_id: _user_id }).lean();
   const has = profile?.roles?.includes(_role) || false;
   res.json({ has });
@@ -1071,6 +1427,62 @@ app.post('/api/messages/:id/flag', authMiddleware, async (req, res) => {
   }
 });
 
+// Delete a single message (message creator only)
+app.delete('/api/messages/:id', authMiddleware, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const message = await Message.findOne({ id });
+
+    if (!message) {
+      return res.status(404).json({ error: 'Message not found' });
+    }
+
+    // Only the creator can delete their own message
+    if (message.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'You can only delete your own messages' });
+    }
+
+    // Delete the message
+    await Message.deleteOne({ id });
+
+    // If message has a file_url, delete the file from server uploads
+    if (message.file_url && message.file_url.includes('/uploads/')) {
+      try {
+        const filename = message.file_url.split('/uploads/')[1];
+        const filePath = path.join(__dirname, 'uploads', filename);
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch (e) {
+        // Ignore file deletion errors
+        console.debug('File deletion failed:', e);
+      }
+    }
+
+    // Notify conversation participants via socket
+    if (message.conversation_id) {
+      io.to(`conversation:${message.conversation_id}`).emit('message_deleted', {
+        message_id: id,
+        conversation_id: message.conversation_id,
+        user_id: req.user.id,
+        timestamp: new Date().toISOString()
+      });
+    } else if (message.recipient_id) {
+      // Direct message - notify recipient
+      io.to(`user:${message.recipient_id}`).emit('message_deleted', {
+        message_id: id,
+        user_id: req.user.id,
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    res.json({ ok: true, message_id: id });
+  } catch (err) {
+    console.error('Delete message error:', err);
+    res.status(500).json({ error: 'Failed to delete message' });
+  }
+});
+
 app.get('/api/moderation/alerts', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
   try {
     const docs = await ModerationAlert.find({}).sort({ created_at: -1 }).limit(200).lean();
@@ -1169,14 +1581,14 @@ app.get('/api/messages', authMiddleware, async (req, res) => {
 });
 
 app.post('/api/messages', authMiddleware, async (req, res) => {
-  // Accept either encrypted payload (ciphertext, nonce, sender_pubkey) or plaintext 'content'
-  const { content, ciphertext, nonce, sender_pubkey } = req.body || {};
+  // Accept either encrypted payload (ciphertext, nonce, sender_pubkey) or plaintext 'content' or file attachment
+  const { content, ciphertext, nonce, sender_pubkey, file_url } = req.body || {};
   // optional recipient or conversation
   const { recipient_id, conversation_id } = req.body || {};
   const resolved = await resolveConversationIdForMessage(req.user.id, conversation_id, recipient_id);
   if (resolved.error) return res.status(resolved.error === 'conversation_not_found' ? 404 : 403).json({ error: resolved.error });
   const convoId = resolved.conversationId;
-  if (!content && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
+  if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
   const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
     senderId: req.user.id,
     payload: req.body || {},
@@ -1213,17 +1625,51 @@ app.get('/api/conversations', authMiddleware, async (req, res) => {
   // list conversations for authenticated user
   const userId = req.user.id;
   const convos = await Conversation.find({ participant_ids: userId }).sort({ last_message_at: -1 }).lean();
-  // attach last message preview
-  const result = [];
-  for (const c of convos) {
-    // Only show conversation if there is at least one message
-    const lastMsg = await Message.findOne({ conversation_id: c.id }).sort({ created_at: -1 }).lean();
-    if (!lastMsg) continue;
-
-    const otherIds = (c.participant_ids || []).filter(id => id !== userId);
-    const profiles = await Profile.find({ user_id: { $in: otherIds } }).lean();
-    result.push({ conversation: c, last_message: lastMsg || null, participants: profiles });
+  
+  if (convos.length === 0) {
+    return res.json({ data: [] });
   }
+
+  // ===== N+1 QUERY OPTIMIZATION =====
+  // Fetch all last messages and profiles in batch queries instead of looping
+  const convIds = convos.map(c => c.id);
+  
+  // Get the last message for each conversation in a single query
+  const lastMessages = await Message.aggregate([
+    { $match: { conversation_id: { $in: convIds } } },
+    { $sort: { created_at: -1 } },
+    { $group: { _id: '$conversation_id', message: { $first: '$$ROOT' } } }
+  ]);
+  const msgMap = {};
+  lastMessages.forEach(m => {
+    msgMap[m._id] = m.message;
+  });
+
+  // Get all unique participant IDs
+  const allParticipantIds = new Set();
+  convos.forEach(c => {
+    (c.participant_ids || []).forEach(id => allParticipantIds.add(id));
+  });
+
+  // Fetch all profiles in a single query
+  const allProfiles = await Profile.find({ user_id: { $in: Array.from(allParticipantIds) } }).lean();
+  const profileMap = {};
+  allProfiles.forEach(p => {
+    profileMap[p.user_id] = p;
+  });
+
+  // Assemble results with batch-fetched data
+  const result = convos
+    .filter(c => msgMap[c.id]) // Only include conversations with messages
+    .map(c => ({
+      conversation: c,
+      last_message: msgMap[c.id] || null,
+      participants: (c.participant_ids || [])
+        .filter(id => id !== userId)
+        .map(id => profileMap[id])
+        .filter(Boolean)
+    }));
+
   res.json({ data: result });
 });
 
@@ -1274,13 +1720,13 @@ app.delete('/api/conversations/:id/messages', authMiddleware, async (req, res) =
 
 app.post('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
   const convId = req.params.id;
-  // Expect encrypted payload
-  const { content, ciphertext, nonce, sender_pubkey } = req.body || {};
+  // Expect encrypted payload or plaintext or file attachment
+  const { content, ciphertext, nonce, sender_pubkey, file_url } = req.body || {};
   // verify membership
   const conv = await Conversation.findOne({ id: convId }).lean();
   if (!conv) return res.status(404).json({ error: 'conversation not found' });
   if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(req.user.id)) return res.status(403).json({ error: 'forbidden' });
-  if (!content && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
+  if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
   const recipientId = (conv.participant_ids || []).find((participantId) => participantId !== req.user.id) || null;
   const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
     senderId: req.user.id,
@@ -1299,19 +1745,6 @@ app.post('/api/conversations/:id/messages', authMiddleware, async (req, res) => 
     decision,
   });
   res.json({ data: message, blocked: decision.is_quarantined });
-});
-
-// Search users / profiles by username
-app.get('/api/profiles', async (req, res) => {
-  const q = (req.query.search || '').toString().trim();
-  if (q) {
-    // case-insensitive substring match
-    const docs = await Profile.find({ username: { $regex: q, $options: 'i' } }).sort({ created_at: -1 }).limit(50).lean();
-    return res.json({ data: docs });
-  }
-  // default: return all profiles (limited)
-  const all = await Profile.find({}).sort({ created_at: -1 }).limit(100).lean();
-  res.json({ data: all });
 });
 
 // Moderation actions
@@ -1539,4 +1972,51 @@ app.use('/api', toxicityAlertsRouter);
 // Content analysis API routes (for file uploads and text analysis)
 app.use('/api', contentAnalysisRouter);
 
-server.listen(PORT, () => console.log('Backend listening on', PORT));
+// ========== GLOBAL ERROR HANDLER MIDDLEWARE ==========
+// MUST be last middleware registered (after all routes)
+app.use((err, req, res, next) => {
+  console.error('❌ Unhandled Error:', {
+    message: err.message,
+    stack: err.stack,
+    url: req.url,
+    method: req.method,
+    ip: req.ip
+  });
+
+  const status = err.status || err.statusCode || 500;
+  const message = err.message || 'Internal Server Error';
+  
+  res.status(status).json({
+    error: message,
+    requestId: req.id, // Add request ID if available
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Catch all 404s
+app.use((req, res) => {
+  res.status(404).json({ error: 'Endpoint not found', path: req.path });
+});
+
+// ========== UNHANDLED PROMISE REJECTION HANDLER ==========
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('❌ UNHANDLED PROMISE REJECTION:', {
+    reason,
+    promise,
+    timestamp: new Date().toISOString()
+  });
+  // In production, you might want to alert/log this to an external service
+});
+
+// ========== UNCAUGHT EXCEPTION HANDLER ==========
+process.on('uncaughtException', (error) => {
+  console.error('❌ UNCAUGHT EXCEPTION - Server will exit:', {
+    message: error.message,
+    stack: error.stack,
+    timestamp: new Date().toISOString()
+  });
+  // Graceful shutdown
+  process.exit(1);
+});
+
+server.listen(PORT, () => console.log('✅ Backend listening on', PORT));

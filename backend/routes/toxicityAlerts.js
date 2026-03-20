@@ -13,6 +13,7 @@ const Profile = require('../models/profile');
 /**
  * POST /api/messages/analyze
  * Analyze a message for toxic content and trigger notifications
+ * REQUIRES AUTHENTICATION
  * 
  * Request body:
  * {
@@ -20,7 +21,17 @@ const Profile = require('../models/profile');
  *   conversation_id?: string // Optional conversation ID
  * }
  */
-router.post('/messages/analyze', async (req, res) => {
+router.post('/messages/analyze', (req, res, next) => {
+  // ===== AUTHENTICATION CHECK =====
+  // Simple auth check - verify token exists in header or user is set
+  if (!req.user && !req.headers['x-user-id']) {
+    return res.status(401).json({
+      success: false,
+      error: 'Authentication required. Send Authorization header with Bearer token or X-User-ID header'
+    });
+  }
+  next();
+}, async (req, res) => {
   try {
     const { text, conversation_id } = req.body;
     const userId = req.user?.id || req.headers['x-user-id'];

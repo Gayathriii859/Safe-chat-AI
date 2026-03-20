@@ -4,9 +4,14 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { ScrollArea } from './ui/scroll-area';
 import { Card } from './ui/card';
-import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X, BarChart3, Zap } from 'lucide-react';
+import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X, BarChart3, Zap, Paperclip, Image as ImageIcon, FileText, X as CloseIcon, Mic, Download, Trash2, Phone, Video } from 'lucide-react';
 import MessageAnalysis from './MessageAnalysis';
+import AudioPlayer from './AudioPlayer';
+import VoiceRecorder from './VoiceRecorder';
+import ToxicityDisplay from './ToxicityDisplay';
 import { analyzeMessage } from '../lib/ml-analyzer';
+import { profileSearchCache, normalizeSearchQuery } from '../lib/searchCache';
+import { deleteMessage, downloadFile, getFileNameFromUrl } from '../lib/securityUtils';
 import nacl from 'tweetnacl';
 import { decodeBase64 } from 'tweetnacl-util';
 import { useAuth } from '../hooks/useAuth';
@@ -38,6 +43,16 @@ interface Message {
   ciphertext?: string;
   nonce?: string;
   sender_pubkey?: string;
+  // Message type and content
+  messageType?: 'text' | 'image' | 'file' | 'audio';
+  // File attachment fields
+  file_url?: string;
+  file_name?: string;
+  file_size?: number;
+  file_type?: string;
+  // Audio-specific fields
+  audio_duration?: number;
+  audio_waveform?: string;
   profiles: {
     username: string;
     avatar_url?: string;
@@ -75,17 +90,26 @@ export default function ChatInterface(): JSX.Element {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(conversationId || null);
   const [input, setInput] = useState('');
+  const [lastSentMessage, setLastSentMessage] = useState<{ content: string; timestamp: number } | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isModelLoaded, setIsModelLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Profile[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [selectedSearchIndex, setSelectedSearchIndex] = useState(-1);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [onlineUsers, setOnlineUsers] = useState<Record<string, boolean>>({});
   const [typingUsers, setTypingUsers] = useState<Record<string, Set<string>>>({}); // conversationId -> Set of userIds
   const [isConnected, setIsConnected] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [showMobileChat, setShowMobileChat] = useState(false); // Toggle between list and chat on mobile
   const [showMobileMenu, setShowMobileMenu] = useState(false); // Mobile navigation menu
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({});
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const socketRef = useRef<any>(null);
@@ -95,6 +119,7 @@ export default function ChatInterface(): JSX.Element {
   const messageReadEmittedRef = useRef<Set<string>>(new Set());
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttempts = useRef<number>(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const MAX_CHARS = 2000;
   const [remainingChars, setRemainingChars] = useState<number>(MAX_CHARS);
 
@@ -350,11 +375,25 @@ export default function ChatInterface(): JSX.Element {
     }
   }, [selectedConversationId, conversationId]);
 
-  // Debounced search
+  // Improved debounced search with caching
   useEffect(() => {
-    const q = (searchQuery || '').trim();
+    const q = normalizeSearchQuery(searchQuery);
+    
+    // Clear results if search is empty
     if (!q) {
       setSearchResults([]);
+      setSelectedSearchIndex(-1);
+      setSearchError(null);
+      return;
+    }
+
+    // Check cache first
+    const cached = profileSearchCache.get(q);
+    if (cached) {
+      setSearchResults(cached);
+      setSelectedSearchIndex(-1);
+      setIsSearching(false);
+      setSearchError(null);
       return;
     }
 
@@ -362,22 +401,40 @@ export default function ChatInterface(): JSX.Element {
     const timer = setTimeout(async () => {
       try {
         setIsSearching(true);
+        setSearchError(null);
         const token = await window.storage.getItem('token');
+        
         const res = await fetch(
-          `${BACKEND_URL}/api/profiles?search=${encodeURIComponent(q)}`,
+          `${BACKEND_URL}/api/profiles?search=${encodeURIComponent(q)}&limit=50`,
           { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
         );
         
-        if (!cancelled && res.ok) {
-          const json = await res.json();
-          setSearchResults(json.data || []);
+        if (!cancelled) {
+          if (res.ok) {
+            const json = await res.json();
+            const results = json.data || [];
+            
+            // Cache the results
+            profileSearchCache.set(q, results);
+            
+            setSearchResults(results);
+            setSelectedSearchIndex(-1);
+            setSearchError(null);
+          } else {
+            setSearchError('Search failed. Please try again.');
+            setSearchResults([]);
+          }
         }
       } catch (err) {
         console.error('Search error:', err);
+        if (!cancelled) {
+          setSearchError('Unable to search. Check your connection.');
+          setSearchResults([]);
+        }
       } finally {
         if (!cancelled) setIsSearching(false);
       }
-    }, 300);
+    }, 400); // Increased debounce for better performance
 
     return () => {
       cancelled = true;
@@ -677,6 +734,31 @@ export default function ChatInterface(): JSX.Element {
           });
         });
 
+        // Handle message deletion
+        socketRef.current.on('message_deleted', (data: any) => {
+          const { message_id, conversation_id } = data;
+          if (!message_id) return;
+
+          // Remove from local messages state
+          setMessages((cur) => cur.filter((m) => m.id !== message_id));
+
+          // Remove from local storage
+          try {
+            window.storage.removeMessage(message_id).catch(() => {});
+          } catch (e) {
+            // Ignore storage error
+          }
+
+          // If it was from another user, show a notification
+          if (data.user_id !== user?.id) {
+            toast({
+              title: 'Message deleted',
+              description: 'A message in this conversation was deleted',
+              duration: 3000
+            });
+          }
+        });
+
         // Handle presence updates
         socketRef.current.on('presence', (p: any) => {
           setOnlineUsers((cur) => ({ ...cur, [p.user_id]: !!p.online }));
@@ -830,26 +912,47 @@ export default function ChatInterface(): JSX.Element {
     }
   }, [conversationId, selectedConversationId, fetchMessages]);
 
-  // Handle send message (plain text)
+  // Handle send message (plain text + files)
   const handleSend = async () => {
-    if (!input.trim() || !user || !isModelLoaded) return;
+    const hasContent = input.trim();
+    const hasFiles = selectedFiles.length > 0;
+
+    if ((!hasContent && !hasFiles) || !user || !isModelLoaded) return;
 
     const text = input.trim();
+
+    // ===== DUPLICATE MESSAGE PREVENTION =====
+    // Check if same message was sent within the last 2 seconds
+    if (text && lastSentMessage && lastSentMessage.content === text) {
+      const timeSinceLastSent = Date.now() - lastSentMessage.timestamp;
+      if (timeSinceLastSent < 2000) {
+        toast({
+          variant: 'destructive',
+          title: 'Duplicate Message',
+          description: 'Please wait before sending the same message again.',
+        });
+        return;
+      }
+    }
+
     setInput('');
     setIsAnalyzing(true);
     
     // Stop typing indicator
     handleTypingStop();
 
-    // Toxicity warning for sender
-    const analysis = await analyzeMessage(text);
-    if (analysis.isAbusive) {
-      toast({
-        title: '⚠️ Content Warning',
-        description: 'Warning: Your message may contain toxic or harmful language. Please review it.',
-        variant: 'destructive',
-        duration: 5000,
-      });
+    // Toxicity warning for sender (only if there's text content)
+    let analysis: any = { isAbusive: false, abuseScore: 0, severity: 'safe', emotions: [], abuseType: '' };
+    if (text) {
+      analysis = await analyzeMessage(text);
+      if (analysis.isAbusive) {
+        toast({
+          title: '⚠️ Content Warning',
+          description: 'Warning: Your message may contain toxic or harmful language. Please review it.',
+          variant: 'destructive',
+          duration: 5000,
+        });
+      }
     }
 
     try {
@@ -865,11 +968,21 @@ export default function ChatInterface(): JSX.Element {
         }
       }
 
+      // Upload files if any
+      let uploadedFilesData: any[] = [];
+      if (selectedFiles.length > 0) {
+        uploadedFilesData = await handleUploadFiles(selectedFiles);
+      }
+
+      // If we have uploaded files, send one message per file or group them
+      // For simplicity, we'll send grouped messages if both text and files exist
+      const filesToSend = uploadedFilesData;
+
       // Prepare payload with plaintext content and moderation metadata
       const payload: any = {
         conversation_id: currentConvId || null,
         recipient_id: recipientId || null,
-        content: text,
+        content: text || null,
         is_abusive: analysis.isAbusive,
         abuse_score: analysis.abuseScore,
         abuse_type: analysis.abuseType,
@@ -877,15 +990,29 @@ export default function ChatInterface(): JSX.Element {
         emotions: analysis.emotions,
       };
 
+      // Add first file to the message payload if exists
+      if (filesToSend.length > 0) {
+        const firstFile = filesToSend[0];
+        payload.file_url = firstFile.file_url;
+        payload.file_name = firstFile.file_name;
+        payload.file_size = firstFile.file_size;
+        payload.file_type = firstFile.file_type;
+      }
+
       // Create client_temp_id for optimistic reconciliation
       const clientTempId = `ct-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-      // Optimistic UI update (plain text)
+      // Record this message to prevent duplicates
+      if (text) {
+        setLastSentMessage({ content: text, timestamp: Date.now() });
+      }
+
+      // Optimistic UI update
       const localMsg: Message = {
         id: clientTempId,
         client_temp_id: clientTempId,
         delivery: 'sending',
-        content: text,
+        content: text || '',
         user_id: user.id,
         recipient_id: recipientId || undefined,
         conversation_id: currentConvId || undefined,
@@ -895,6 +1022,10 @@ export default function ChatInterface(): JSX.Element {
         abuse_type: analysis.abuseType,
         severity: analysis.severity,
         emotions: analysis.emotions,
+        file_url: payload.file_url,
+        file_name: payload.file_name,
+        file_size: payload.file_size,
+        file_type: payload.file_type,
         profiles: { username: (user as any)?.username || 'You' },
         read_by: [],
       };
@@ -961,6 +1092,177 @@ export default function ChatInterface(): JSX.Element {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSend();
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    setSelectedFiles((prev) => [...prev, ...files]);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleUploadFiles = async (filesToUpload: File[]): Promise<Array<{ file_url: string; file_name: string; file_size: number; file_type: string }>> => {
+    const uploadedFiles = [];
+    setIsUploadingFile(true);
+
+    for (const file of filesToUpload) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const token = await window.storage.getItem('token');
+        const res = await fetch(`${BACKEND_URL}/api/upload`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: formData,
+        });
+
+        if (!res.ok) {
+          toast({ title: 'Error', description: `Failed to upload ${file.name}` });
+          continue;
+        }
+
+        const json = await res.json();
+        if (json.success && json.data) {
+          uploadedFiles.push(json.data);
+          setUploadProgress((prev) => ({ ...prev, [file.name]: 100 }));
+        }
+      } catch (err) {
+        console.error('File upload error:', err);
+        toast({ title: 'Error', description: `Failed to upload ${file.name}` });
+      }
+    }
+
+    setIsUploadingFile(false);
+    setSelectedFiles([]);
+    setUploadProgress({});
+    return uploadedFiles;
+  };
+
+  const removeSelectedFile = (index: number) => {
+    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleVoiceRecordingComplete = async (audioBlob: Blob, duration: number) => {
+    if (!user || !isModelLoaded) return;
+
+    const currentConvId = selectedConversationId || conversationId;
+    if (!currentConvId) {
+      toast({ title: 'Error', description: 'Please select a conversation first' });
+      return;
+    }
+
+    setShowVoiceRecorder(false);
+    setIsAnalyzing(true);
+
+    try {
+      // Find recipient
+      let recipientId: string | null = null;
+      const found = conversations.find((c: any) => c.conversation && c.conversation.id === currentConvId);
+      if (found && Array.isArray(found.conversation.participant_ids)) {
+        const others = found.conversation.participant_ids.filter((id: string) => id !== user.id);
+        if (others.length === 1) recipientId = others[0];
+      }
+
+      // Upload audio file
+      const formData = new FormData();
+      formData.append('file', audioBlob, 'voice-message.webm');
+
+      const token = await window.storage.getItem('token');
+      const uploadRes = await fetch(`${BACKEND_URL}/api/upload`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+
+      if (!uploadRes.ok) {
+        toast({ title: 'Error', description: 'Failed to upload voice message' });
+        setIsAnalyzing(false);
+        return;
+      }
+
+      const uploadJson = await uploadRes.json();
+      if (!uploadJson.success || !uploadJson.data) {
+        toast({ title: 'Error', description: 'Failed to upload voice message' });
+        setIsAnalyzing(false);
+        return;
+      }
+
+      const audioData = uploadJson.data;
+
+      // Create message payload
+      const clientTempId = `ct-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      const payload: any = {
+        conversation_id: currentConvId,
+        recipient_id: recipientId,
+        messageType: 'audio',
+        file_url: audioData.file_url,
+        file_name: audioData.file_name,
+        file_size: audioData.file_size,
+        file_type: audioData.file_type,
+        audio_duration: duration,
+        client_temp_id: clientTempId,
+      };
+
+      // Create optimistic local message
+      const localMsg: Message = {
+        id: clientTempId,
+        client_temp_id: clientTempId,
+        delivery: 'sending',
+        content: '🎙️ Voice Message',
+        user_id: user.id,
+        recipient_id: recipientId,
+        conversation_id: currentConvId,
+        created_at: new Date().toISOString(),
+        is_abusive: false,
+        abuse_score: 0,
+        abuse_type: '',
+        severity: 'safe',
+        emotions: [],
+        messageType: 'audio',
+        file_url: audioData.file_url,
+        file_name: audioData.file_name,
+        file_size: audioData.file_size,
+        file_type: audioData.file_type,
+        audio_duration: duration,
+        profiles: { username: (user as any)?.username || 'You' },
+        read_by: [],
+      };
+
+      setMessages((cur) => [...cur, localMsg]);
+
+      try {
+        await window.storage.saveMessage(localMsg);
+      } catch (e) {
+        // Failed to save optimistic message
+      }
+
+      // Send via socket or HTTP
+      const socket = socketRef.current;
+      if (socket?.connected) {
+        socket.emit('send_message', payload);
+      } else {
+        const url = `${BACKEND_URL}/api/conversations/${currentConvId}/messages`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          toast({ title: 'Error', description: 'Failed to send voice message' });
+        }
+      }
+    } catch (err) {
+      console.error('Voice message error:', err);
+      toast({ title: 'Error', description: 'Failed to send voice message' });
+    } finally {
+      setIsAnalyzing(false);
     }
   };
 
@@ -1108,32 +1410,117 @@ export default function ChatInterface(): JSX.Element {
           {/* Search - only show on conversation list view or desktop */}
           {(!showMobileChat || window.innerWidth >= 768) && (
             <div className="mt-3 relative">
-              <Input
-                placeholder="Search users..."
-                value={searchQuery}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchQuery(e.target.value)}
-                className="w-full text-sm"
-              />
-              {(searchResults.length > 0 || (searchQuery && !isSearching)) && (
-                <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-lg shadow-xl max-h-60 overflow-auto">
-                  {searchResults.length > 0 ? (
-                    searchResults.map((p) => (
-                      <div
-                        key={p.user_id}
-                        className="p-3 hover:bg-accent/20 cursor-pointer active:bg-accent/30 transition-colors"
-                        onClick={() => {
-                          startConversationWith(p);
+              <div className="relative">
+                <Input
+                  ref={searchInputRef}
+                  placeholder="Search users... (↓↑ navigate, ⏎ select)"
+                  value={searchQuery}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                    setSearchQuery(e.target.value);
+                    setSelectedSearchIndex(-1); // Reset selection when typing
+                  }}
+                  onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                    if (!searchFocused || searchResults.length === 0) return;
+
+                    switch (e.key) {
+                      case 'ArrowDown':
+                        e.preventDefault();
+                        setSelectedSearchIndex((prev) =>
+                          prev < searchResults.length - 1 ? prev + 1 : 0
+                        );
+                        break;
+                      case 'ArrowUp':
+                        e.preventDefault();
+                        setSelectedSearchIndex((prev) =>
+                          prev > 0 ? prev - 1 : searchResults.length - 1
+                        );
+                        break;
+                      case 'Enter':
+                        e.preventDefault();
+                        if (selectedSearchIndex >= 0 && searchResults[selectedSearchIndex]) {
+                          const profile = searchResults[selectedSearchIndex];
+                          startConversationWith(profile);
                           setSearchQuery('');
-                        }}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="text-sm font-medium">{p.username}</div>
-                          <div className="text-xs text-muted-foreground">{p.user_id.substring(0, 8)}</div>
-                        </div>
+                          setSelectedSearchIndex(-1);
+                          setSearchFocused(false);
+                        }
+                        break;
+                      case 'Escape':
+                        e.preventDefault();
+                        setSearchQuery('');
+                        setSelectedSearchIndex(-1);
+                        setSearchFocused(false);
+                        break;
+                    }
+                  }}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setTimeout(() => setSearchFocused(false), 100)} // Delay for click handling
+                  className="w-full text-sm pr-8"
+                  autoComplete="off"
+                />
+                {isSearching && (
+                  <div className="absolute right-2.5 top-2.5 flex items-center gap-1">
+                    <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                  </div>
+                )}
+              </div>
+
+              {/* Search Results Dropdown */}
+              {searchFocused && (searchResults.length > 0 || isSearching || searchError) && (
+                <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-lg shadow-xl max-h-72 overflow-auto">
+                  {isSearching ? (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                        Searching...
                       </div>
-                    ))
-                  ) : (
-                    <div className="p-3 text-sm text-muted-foreground text-center">No users found</div>
+                    </div>
+                  ) : searchError ? (
+                    <div className="p-3 text-sm text-destructive text-center">
+                      {searchError}
+                    </div>
+                  ) : searchResults.length > 0 ? (
+                    <div className="py-1">
+                      {searchResults.map((p, index) => (
+                        <div
+                          key={p.user_id}
+                          className={`p-3 cursor-pointer transition-colors border-l-2 ${
+                            selectedSearchIndex === index
+                              ? 'bg-accent/30 border-l-primary'
+                              : 'hover:bg-accent/10 border-l-transparent'
+                          }`}
+                          onClick={() => {
+                            startConversationWith(p);
+                            setSearchQuery('');
+                            setSelectedSearchIndex(-1);
+                            setSearchFocused(false);
+                          }}
+                          onMouseEnter={() => setSelectedSearchIndex(index)}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-medium text-foreground truncate">
+                                {p.username}
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                ID: {p.user_id.substring(0, 12)}...
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : searchQuery ? (
+                    <div className="p-4 text-sm text-muted-foreground text-center">
+                      <p>No users found for "{searchQuery}"</p>
+                      <p className="text-xs mt-1">Try searching by username or user ID</p>
+                    </div>
+                  ) : null}
+                  {searchResults.length > 0 && (
+                    <div className="p-2 border-t border-border text-xs text-muted-foreground bg-accent/5">
+                      Found {searchResults.length} user{searchResults.length !== 1 ? 's' : ''} •
+                      Use ↓↑ to navigate, ⏎ to select
+                    </div>
                   )}
                 </div>
               )}
@@ -1239,7 +1626,35 @@ export default function ChatInterface(): JSX.Element {
                 )}
               </div>
               {(selectedConversationId || conversationId) && (
-                <div>
+                <div className="flex items-center gap-1 md:gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      // Video call feature to be implemented
+                      console.log('Video call initiated');
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white"
+                    title="Start video call"
+                  >
+                    <Video className="w-4 h-4" />
+                    <span className="hidden md:inline md:ml-1">Video</span>
+                  </Button>
+
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      // Audio call feature to be implemented
+                      console.log('Audio call initiated');
+                    }}
+                    className="bg-green-600 hover:bg-green-700 text-white"
+                    title="Start audio call"
+                  >
+                    <Phone className="w-4 h-4" />
+                    <span className="hidden md:inline md:ml-1">Audio</span>
+                  </Button>
+
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1374,8 +1789,154 @@ export default function ChatInterface(): JSX.Element {
                                 {new Date(message.created_at).toLocaleTimeString()}
                               </span>
                             </div>
-                            <p className="text-sm md:text-base text-foreground mb-2 md:mb-3 break-words leading-relaxed">{message.content}</p>
+                            {message.content && (
+                              <p className="text-sm md:text-base text-foreground mb-2 md:mb-3 break-words leading-relaxed">{message.content}</p>
+                            )}
+                            {/* Audio Message Player */}
+                            {message.messageType === 'audio' && message.file_url && (
+                              <div className="mb-2 md:mb-3">
+                                <AudioPlayer
+                                  src={message.file_url}
+                                  duration={message.audio_duration || 0}
+                                  waveform={message.audio_waveform}
+                                  fileName={message.file_name}
+                                />
+                              </div>
+                            )}
+                            {/* Image Message */}
+                            {message.messageType === 'image' && message.file_url && (
+                              <div className="mb-2 md:mb-3">
+                                <a
+                                  href={message.file_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-block"
+                                >
+                                  <img
+                                    src={message.file_url}
+                                    alt={message.file_name || 'Attachment'}
+                                    className="max-w-xs md:max-w-sm rounded-md border border-border hover:opacity-80 transition-opacity"
+                                  />
+                                </a>
+                              </div>
+                            )}
+                            {/* File/Document Message */}
+                            {message.messageType === 'file' && message.file_url && (
+                              <div className="mb-2 md:mb-3">
+                                <a
+                                  href={message.file_url}
+                                  download={message.file_name}
+                                  className="inline-flex items-center gap-2 px-3 py-2 bg-accent/10 border border-border rounded-md hover:bg-accent/20 transition-colors"
+                                >
+                                  <FileText className="w-4 h-4 text-muted-foreground" />
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="text-xs md:text-sm font-medium text-foreground truncate max-w-[200px]">
+                                      {message.file_name || 'Document'}
+                                    </span>
+                                    {message.file_size && (
+                                      <span className="text-xs text-muted-foreground">
+                                        {(message.file_size / 1024 / 1024).toFixed(2)} MB
+                                      </span>
+                                    )}
+                                  </div>
+                                </a>
+                              </div>
+                            )}
+                            {/* Legacy file_url support (backward compatibility) */}
+                            {!message.messageType && message.file_url && (
+                              <div className="mb-2 md:mb-3">
+                                {message.file_type && message.file_type.startsWith('image/') ? (
+                                  <a
+                                    href={message.file_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-block"
+                                  >
+                                    <img
+                                      src={message.file_url}
+                                      alt={message.file_name || 'Attachment'}
+                                      className="max-w-xs md:max-w-sm rounded-md border border-border hover:opacity-80 transition-opacity"
+                                    />
+                                  </a>
+                                ) : (
+                                  <a
+                                    href={message.file_url}
+                                    download={message.file_name}
+                                    className="inline-flex items-center gap-2 px-3 py-2 bg-accent/10 border border-border rounded-md hover:bg-accent/20 transition-colors"
+                                  >
+                                    <FileText className="w-4 h-4 text-muted-foreground" />
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="text-xs md:text-sm font-medium text-foreground truncate max-w-[200px]">
+                                        {message.file_name || 'Document'}
+                                      </span>
+                                      {message.file_size && (
+                                        <span className="text-xs text-muted-foreground">
+                                          {(message.file_size / 1024 / 1024).toFixed(2)} MB
+                                        </span>
+                                      )}
+                                    </div>
+                                  </a>
+                                )}
+                              </div>
+                            )}
                             <div className="mt-2 flex flex-wrap gap-2">
+                              {/* Download button for files and voice messages */}
+                              {(message.messageType === 'audio' || message.messageType === 'file' || message.messageType === 'image' || message.file_url) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 text-xs"
+                                  onClick={() => {
+                                    downloadFile(message.file_url, message.file_name || getFileNameFromUrl(message.file_url));
+                                  }}
+                                >
+                                  <Download className="w-3 h-3 md:mr-1.5" />
+                                  <span className="hidden sm:inline">Download</span>
+                                </Button>
+                              )}
+                              
+                              {/* Delete button for message creator only */}
+                              {message.user_id === user?.id && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 text-xs hover:text-destructive"
+                                  onClick={async () => {
+                                    if (!confirm('Delete this message? This cannot be undone.')) return;
+                                    try {
+                                      const result = await deleteMessage(message.id);
+                                      if (result.ok) {
+                                        // Remove from local UI
+                                        setMessages((cur) => cur.filter((m) => m.id !== message.id));
+                                        // Remove from local storage
+                                        try {
+                                          await window.storage.removeMessage(message.id);
+                                        } catch (e) {
+                                          // Ignore storage error
+                                        }
+                                        toast({ title: 'Deleted', description: 'Message deleted successfully' });
+                                      } else {
+                                        toast({ 
+                                          title: 'Error', 
+                                          description: result.error || 'Could not delete message',
+                                          variant: 'destructive'
+                                        });
+                                      }
+                                    } catch (err) {
+                                      console.error('Delete error', err);
+                                      toast({ 
+                                        title: 'Error', 
+                                        description: 'Could not delete message',
+                                        variant: 'destructive'
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="w-3 h-3 md:mr-1.5" />
+                                  <span className="hidden sm:inline">Delete</span>
+                                </Button>
+                              )}
+                              
                               {!(message.flagged || message.is_flagged || (message.user_reports || 0) > 0) && (
                                 <Button
                                   size="sm"
@@ -1434,18 +1995,14 @@ export default function ChatInterface(): JSX.Element {
                                 This message is encrypted. If you have your private key, import it in your <a href="/profile" className="underline">Profile</a> to decrypt it locally.
                               </div>
                             )}
-                            <MessageAnalysis
-                              analysis={{
-                                isAbusive: message.is_abusive,
-                                abuseScore: message.abuse_score,
-                                abuseType: message.abuse_type,
-                                emotions: message.emotions,
-                                severity: message.severity,
-                              }}
-                              messageId={message.id}
-                              content={message.content}
-                              // Hide scores for the sender
-                              hideDetails={message.user_id === user?.id}
+                            <ToxicityDisplay
+                              isAbusive={message.is_abusive}
+                              score={message.abuse_score}
+                              severity={message.severity}
+                              abuseType={message.abuse_type}
+                              emotions={message.emotions}
+                              isSender={message.user_id === user?.id}
+                              messageContent={message.content}
                             />
                             {Array.isArray(message.read_by) && message.read_by.length > 0 && (
                               <div className="text-xs text-muted-foreground mt-2">
@@ -1474,7 +2031,61 @@ export default function ChatInterface(): JSX.Element {
 
             {/* Message Input */}
             <div className="border-t border-border bg-card p-2 md:p-4 flex-shrink-0">
+              {/* Selected files preview */}
+              {selectedFiles.length > 0 && (
+                <div className="max-w-4xl mx-auto mb-2 p-2 bg-accent/10 rounded-lg border border-border">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {selectedFiles.length} file(s) selected
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 w-6 p-0"
+                      onClick={() => setSelectedFiles([])}
+                    >
+                      <CloseIcon className="w-3 h-3" />
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedFiles.map((file, index) => (
+                      <div key={index} className="flex items-center gap-1 bg-card px-2 py-1 rounded text-xs">
+                        <FileText className="w-3 h-3 text-muted-foreground" />
+                        <span className="truncate max-w-[150px]" title={file.name}>
+                          {file.name}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-4 w-4 p-0 ml-1"
+                          onClick={() => removeSelectedFile(index)}
+                        >
+                          <CloseIcon className="w-3 h-3" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="max-w-4xl mx-auto flex gap-1.5 md:gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  onChange={handleFileSelect}
+                  className="hidden"
+                  accept="image/*,.pdf,.doc,.docx,.txt,.csv,.xlsx,.xls"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-10 w-10 md:w-10 p-0 flex-shrink-0"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={!isModelLoaded || !(selectedConversationId || conversationId) || isUploadingFile}
+                  title="Attach files (images, documents)"
+                >
+                  <Paperclip className="w-4 h-4 md:w-5 md:h-5" />
+                </Button>
                   <Input
                   value={input}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -1503,12 +2114,23 @@ export default function ChatInterface(): JSX.Element {
                   disabled={!isModelLoaded || !(selectedConversationId || conversationId)}
                 />
                 <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-10 w-10 md:w-10 p-0 flex-shrink-0"
+                  onClick={() => setShowVoiceRecorder(true)}
+                  disabled={!isModelLoaded || !(selectedConversationId || conversationId) || isAnalyzing}
+                  title="Record voice message"
+                >
+                  <Mic className="w-4 h-4 md:w-5 md:h-5" />
+                </Button>
+                <Button
                   onClick={handleSend}
                   disabled={
-                    !input.trim() ||
+                    (!input.trim() && selectedFiles.length === 0) ||
                     isAnalyzing ||
                     !isModelLoaded ||
-                    !(selectedConversationId || conversationId)
+                    !(selectedConversationId || conversationId) ||
+                    isUploadingFile
                   }
                   className="bg-gradient-primary text-primary-foreground shadow-glow hover:shadow-none transition-all h-10 w-10 md:h-10 md:w-10 p-0 flex-shrink-0"
                 >
@@ -1561,6 +2183,29 @@ export default function ChatInterface(): JSX.Element {
           </div>
         </div>
       </div>
+
+      {/* Voice Recorder Modal */}
+      {showVoiceRecorder && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold">Record Voice Message</h2>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 p-0"
+                onClick={() => setShowVoiceRecorder(false)}
+              >
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+            <VoiceRecorder
+              onRecordingComplete={handleVoiceRecordingComplete}
+              onCancel={() => setShowVoiceRecorder(false)}
+            />
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

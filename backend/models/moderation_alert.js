@@ -26,4 +26,15 @@ const moderationAlertSchema = new mongoose.Schema({
   updated_at: String,
 });
 
+// ===== DATABASE INDEXES =====
+// Add indexes on frequently queried fields to improve query performance
+moderationAlertSchema.index({ id: 1 }, { unique: true }); // Unique constraint on alert ID
+moderationAlertSchema.index({ message_id: 1 }); // For finding alerts by message
+moderationAlertSchema.index({ conversation_id: 1 }); // For conversation-level queries
+moderationAlertSchema.index({ user_id: 1 }); // For user-specific alerts
+moderationAlertSchema.index({ status: 1, created_at: -1 }); // For open/closed alerts sorted by date
+moderationAlertSchema.index({ severity: 1, status: 1 }); // For severity-based filtering
+moderationAlertSchema.index({ review_status: 1, created_at: -1 }); // For reviewing alerts
+moderationAlertSchema.index({ is_quarantined: 1, created_at: -1 }); // For quarantine queries
+
 module.exports = mongoose.model('ModerationAlert', moderationAlertSchema);

@@ -307,9 +307,9 @@ def prepare_multiple_datasets(paths: list[str]) -> pd.DataFrame:
         try:
             df = load_and_prepare_dataset(path, cleanup_duplicates=False)
             dfs.append(df)
-            print(f"✓ Loaded {path}: {len(df)} samples")
+            print(f"[OK] Loaded {path}: {len(df)} samples")
         except Exception as e:
-            print(f"✗ Error loading {path}: {e}")
+            print(f"[ERR] Error loading {path}: {e}")
     
     if not dfs:
         raise ValueError("No datasets loaded successfully")
@@ -318,7 +318,7 @@ def prepare_multiple_datasets(paths: list[str]) -> pd.DataFrame:
     combined = pd.concat(dfs, ignore_index=True)
     combined = combined.drop_duplicates(subset=["text"])
     
-    print(f"\n✓ Combined {len(dfs)} datasets: {len(combined)} total unique samples")
+    print(f"\n[OK] Combined {len(dfs)} datasets: {len(combined)} total unique samples")
     
     return combined.reset_index(drop=True)
 
