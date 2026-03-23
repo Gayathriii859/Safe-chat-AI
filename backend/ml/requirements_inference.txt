@@ -1,0 +1,13 @@
+# Production requirements for toxicity inference
+# For running: inference_server.py (FastAPI server) and train_fast.py (quick training)
+# Install with: pip install -r requirements_inference.txt
+
+fastapi==0.104.1
+uvicorn==0.24.0
+pydantic==2.5.0
+joblib==1.3.2
+numpy==1.24.3
+scikit-learn==1.3.2
+pandas==2.1.3
+scipy==1.11.4
+requests==2.31.0

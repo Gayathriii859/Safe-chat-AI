@@ -86,81 +86,8 @@ function deriveAbuseType(categoryHits, abuseScore) {
   return abuseScore > 0.3 ? 'Potentially Toxic' : null;
 }
 
-/**
- * Analyze text using the trained ML toxicity classifier
- * Returns analysis in the standardized format
- */
-async function analyzeTextWithML(text) {
-  try {
-    const { execSync } = require('child_process');
-    const path = require('path');
-
-    // Construct the path to the ML predict CLI script
-    const mlScriptPath = path.join(__dirname, 'ml', 'predict_cli.py');
-    
-    let output;
-    try {
-      const cmd = `python "${mlScriptPath}" "${text.replace(/"/g, '\\"')}"`;
-      console.log('[ML] Executing Python prediction...');
-      output = execSync(cmd, {
-        timeout: 5000,
-        encoding: 'utf-8',
-        maxBuffer: 1024 * 1024, // 1MB buffer
-        cwd: __dirname,
-        stdio: ['pipe', 'pipe', 'pipe']
-      }).trim();
-      console.log('[ML] Prediction output received');
-    } catch (err) {
-      // Model might not be available, fall back to next analyzer
-      console.warn('[ML] Python execution error:', err.message.split('\n')[0]);
-      return null;
-    }
-
-    const prediction = JSON.parse(output);
-
-    if (prediction.error) {
-      console.warn('[ML] Prediction error:', prediction.error);
-      return null;
-    }
-    
-    console.log('[ML] Prediction successful:', prediction.class, `(${prediction.confidence}%)`);
-
-    // Map ML class to abuse score
-    let abuseScore = 0;
-    const categoryHits = {};
-    const confidence = prediction.confidence / 100; // Convert to 0-1 range
-
-    switch (prediction.class) {
-      case 'hate_speech':
-        abuseScore = 0.75 + (confidence * 0.25); // 0.75-1.0 range
-        categoryHits.hate_speech = 2;
-        break;
-      case 'offensive_language':
-        abuseScore = 0.45 + (confidence * 0.3); // 0.45-0.75 range
-        categoryHits.offensive_language = 1;
-        break;
-      case 'neutral':
-      default:
-        abuseScore = Math.max(0, (confidence - 0.5) * 0.6); // Low base score, adjusted by confidence
-        break;
-    }
-
-    return {
-      is_abusive: abuseScore > 0.3,
-      abuse_score: Math.min(1, Math.max(0, abuseScore)),
-      abuse_type: abuseScore > 0.45 ? deriveAbuseType(categoryHits, abuseScore) : null,
-      severity: scoreToSeverity(abuseScore),
-      emotions: [],
-      category_hits: categoryHits,
-      analysis_source: `ml-classifier:toxicity_v4 (confidence: ${prediction.confidence}%)`,
-      raw_prediction: prediction,
-    };
-  } catch (err) {
-    // Silent fail - fall back to other analyzers
-    console.warn('[ML] Analyzer exception:', err.message.split('\n')[0]);
-    return null;
-  }
-}
+// ❌ DEPRECATED: analyzeTextWithML() removed - subprocess calls are too slow
+// Use HTTP-based inference_server instead (see tryLocalInference)
 
 function fallbackAnalyzeText(text) {
   const textLc = String(text || '').toLowerCase();
@@ -280,30 +207,20 @@ async function analyzeText(text, options = {}) {
   const hfToken = options.hfToken || process.env.HF_API_TOKEN;
   const hfModel = options.hfModel || process.env.HF_MODEL || 'unitary/toxic-bert';
 
-  // Try trained ML model first (fastest, most accurate)
+  // 1️⃣ Try local inference server FIRST (fastest, most accurate) - replaces slow subprocess
   try {
-    const mlResult = await analyzeTextWithML(safeText);
-    if (mlResult) return normalizeAnalysis(mlResult, safeText);
-  } catch (_) {
-    // Fall through to the next analyzer.
-  }
-
-  try {
+    console.log('[Moderation] Trying local inference server at', mlServerUrl);
     const local = await tryLocalInference(safeText, mlServerUrl);
-    if (local) return normalizeAnalysis(local, safeText);
-  } catch (_) {
-    // Fall through to the next analyzer.
-  }
-
-  if (hfToken) {
-    try {
-      const remote = await tryHfInference(safeText, hfToken, hfModel);
-      if (remote) return normalizeAnalysis(remote, safeText);
-    } catch (_) {
-      // Fall through to the rule-based analyzer.
+    if (local) {
+      console.log('[Moderation] ✓ Local server analysis successful');
+      return normalizeAnalysis(local, safeText);
     }
+  } catch (err) {
+    console.warn('[Moderation] Local server unavailable:', err.message.split('\n')[0]);
   }
 
+  // 2️⃣ Fallback to rule-based analysis (always works, no dependencies)
+  console.log('[Moderation] Using rule-based fallback analysis');
   return normalizeAnalysis(fallbackAnalyzeText(safeText), safeText);
 }
 

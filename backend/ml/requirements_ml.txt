@@ -1,3 +1,8 @@
+# ML training requirements for advanced models
+# For running: train_on_combined_dataset.py (fine-tune transformer models)
+# Install with: pip install -r requirements_ml.txt
+# Note: Requires CUDA/GPU for efficient training
+
 transformers>=4.40.0
 datasets>=2.12.0
 evaluate>=0.4.0
@@ -13,4 +18,3 @@ python-multipart>=0.0.6
 onnxruntime
 optimum
 sentencepiece
-gradio>=5.0.0

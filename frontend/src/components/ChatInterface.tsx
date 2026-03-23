@@ -9,6 +9,7 @@ import MessageAnalysis from './MessageAnalysis';
 import AudioPlayer from './AudioPlayer';
 import VoiceRecorder from './VoiceRecorder';
 import ToxicityDisplay from './ToxicityDisplay';
+import { VideoCallButton } from './VideoCallButton';
 import { analyzeMessage } from '../lib/ml-analyzer';
 import { profileSearchCache, normalizeSearchQuery } from '../lib/searchCache';
 import { deleteMessage, downloadFile, getFileNameFromUrl } from '../lib/securityUtils';
@@ -79,7 +80,11 @@ interface Conversation {
   unread: number;
 }
 
-export default function ChatInterface(): JSX.Element {
+interface ChatInterfaceProps {
+  onSocketReady?: (socket: any) => void;
+}
+
+export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JSX.Element {
   const { user, signOut } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -480,13 +485,14 @@ export default function ChatInterface(): JSX.Element {
       fetchMessages(conversationId);
     }
 
-    // Polling fallback
+    // Polling fallback - reduced to prevent rate limiting
+    // NOTE: Socket.IO should be primary; polling is fallback only
     const pollInterval = setInterval(() => {
       fetchConversations();
       if (selectedConversationId || conversationId) {
         fetchMessages();
       }
-    }, 5000);
+    }, 30000); // Increased from 5000ms to 30000ms (30 seconds) to reduce API load
 
     // Setup Socket.IO
     (async () => {
@@ -514,6 +520,11 @@ export default function ChatInterface(): JSX.Element {
           reconnectionAttempts: 10,
           transports: ['websocket', 'polling']
         });
+
+        // Notify parent component that socket is ready
+        if (onSocketReady && socketRef.current) {
+          onSocketReady(socketRef.current);
+        }
 
         // Connection events
         socketRef.current.on('connect', () => {
@@ -997,6 +1008,8 @@ export default function ChatInterface(): JSX.Element {
         payload.file_name = firstFile.file_name;
         payload.file_size = firstFile.file_size;
         payload.file_type = firstFile.file_type;
+        // Include messageType from upload response (auto-detected as image/audio/file)
+        payload.messageType = (firstFile as any).messageType || 'file';
       }
 
       // Create client_temp_id for optimistic reconciliation
@@ -1026,6 +1039,7 @@ export default function ChatInterface(): JSX.Element {
         file_name: payload.file_name,
         file_size: payload.file_size,
         file_type: payload.file_type,
+        messageType: payload.messageType,  // Include detected message type
         profiles: { username: (user as any)?.username || 'You' },
         read_by: [],
       };
@@ -1103,7 +1117,7 @@ export default function ChatInterface(): JSX.Element {
     }
   };
 
-  const handleUploadFiles = async (filesToUpload: File[]): Promise<Array<{ file_url: string; file_name: string; file_size: number; file_type: string }>> => {
+  const handleUploadFiles = async (filesToUpload: File[]): Promise<Array<{ file_url: string; file_name: string; file_size: number; file_type: string; messageType?: string }>> => {
     const uploadedFiles = [];
     setIsUploadingFile(true);
 
@@ -1627,19 +1641,24 @@ export default function ChatInterface(): JSX.Element {
               </div>
               {(selectedConversationId || conversationId) && (
                 <div className="flex items-center gap-1 md:gap-2">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      // Video call feature to be implemented
-                      console.log('Video call initiated');
-                    }}
-                    className="bg-blue-600 hover:bg-blue-700 text-white"
-                    title="Start video call"
-                  >
-                    <Video className="w-4 h-4" />
-                    <span className="hidden md:inline md:ml-1">Video</span>
-                  </Button>
+                  {(() => {
+                    // Get the peer user ID and username from the current conversation
+                    const currentConvId = selectedConversationId || conversationId;
+                    const conv = conversations.find((c) => c.conversation?.id === currentConvId);
+                    const conv_obj = conv?.conversation || {};
+                    const otherUserIds = (conv_obj.participant_ids || []).filter((id: string) => id !==user?.id);
+                    const peerId =otherUserIds[0] || '';
+                    const peerUsername = conv?.participants?.[0]?.username || 'User';
+
+                    return (
+                      <VideoCallButton
+                        peerId={peerId}
+                        peerUsername={peerUsername}
+                        conversationId={currentConvId || ''}
+                        disabled={!peerId}
+                      />
+                    );
+                  })()}
 
                   <Button
                     size="sm"
@@ -1650,6 +1669,7 @@ export default function ChatInterface(): JSX.Element {
                     }}
                     className="bg-green-600 hover:bg-green-700 text-white"
                     title="Start audio call"
+                    disabled
                   >
                     <Phone className="w-4 h-4" />
                     <span className="hidden md:inline md:ml-1">Audio</span>

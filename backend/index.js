@@ -26,8 +26,12 @@ const toxicityAlertsRouter = require('./routes/toxicityAlerts');
 const contentAnalysisRouter = require('./routes/contentAnalysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 const { analyzeMessageAndNotify } = require('./services/toxicMessageHandler');
+const VideoCallingService = require('./services/videoCalling');
 
 const app = express();
+
+// Initialize video calling service
+const videoCallService = new VideoCallingService();
 
 // CORS configuration for production and development
 const allowedOrigins = [
@@ -69,14 +73,27 @@ app.use(express.json());
 
 // ===== SECURITY FIX: Global Rate Limiting =====
 // HIGH: Prevent brute force attacks and DoS
+// ADJUSTED: Increased limit for better user experience while maintaining security
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 requests per IP per 15 minutes
+  max: 2000, // 2000 requests per IP per 15 minutes (133 req/min, ~1 req/0.45 sec)
   message: 'Too many requests from your IP, please try again after 15 minutes',
   standardHeaders: true,
   legacyHeaders: false,
-  // Skip rate limiting for safe routes like health checks
-  skip: (req) => req.path === '/health' || req.path === '/api/health'
+  // Skip rate limiting for safe routes like health checks and session checks
+  skip: (req) => {
+    const path = req.path;
+    return (
+      path === '/health' ||
+      path === '/api/health' ||
+      path === '/api/auth/session' || // ✓ Allow frequent session checks
+      path === '/api/user/profile' || // ✓ Allow frequent profile checks
+      path === '/api/conversations' || // ✓ Allow conversation fetches
+      path.includes('/api/conversations/') || // ✓ Allow message fetches
+      path === '/api/upload' || // ✓ Allow file uploads
+      path.startsWith('/socket.io') // ✓ Allow WebSocket connections
+    );
+  }
 });
 
 // Apply global rate limiting to all routes
@@ -120,6 +137,35 @@ app.use((req, res, next) => {
   
   next();
 });
+
+// ===== Helpers: Authentication Middleware =====
+// CRITICAL: Must be defined before any routes that use it
+const authMiddleware = async (req, res, next) => {
+  const auth = req.headers.authorization;
+  if (!auth) return res.status(401).json({ error: 'Missing token' });
+  const token = auth.replace('Bearer ', '');
+  try {
+    const payload = jwt.verify(token, JWT_SECRET);
+    req.user = payload;
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+};
+
+const requireRoles = (...allowedRoles) => async (req, res, next) => {
+  try {
+    const profile = await Profile.findOne({ user_id: req.user.id }).lean();
+    const roles = profile?.roles || ['user'];
+    if (!roles.some((role) => allowedRoles.includes(role))) {
+      return res.status(403).json({ error: 'Insufficient permissions' });
+    }
+    next();
+  } catch (err) {
+    console.error('Role check error:', err);
+    return res.status(403).json({ error: 'Permission denied' });
+  }
+};
 
 // File upload configuration
 const uploadDir = path.join(__dirname, 'uploads');
@@ -182,14 +228,101 @@ const upload = multer({
   }
 });
 
-// ===== SECURITY FIX: Prevent file execution =====
-// Serve uploaded files as downloads with security headers
-app.use('/uploads', (req, res, next) => {
-  res.set('Content-Disposition', 'attachment');  // Force download
-  res.set('X-Content-Type-Options', 'nosniff');    // Prevent MIME sniffing
-  res.set('Content-Security-Policy', "default-src 'none';");  // Disable execution
-  next();
-}, express.static(uploadDir));
+// ===== SECURITY FIX: Secure File Serving with Type-Based Access =====
+// Allow inline viewing for images/audio, force download for documents
+// Helper functions for file type detection
+function isImageFile(ext) {
+  return ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'].includes(ext);
+}
+
+function isAudioFile(ext) {
+  return ['.mp3', '.wav', '.webm', '.m4a', '.aac', '.ogg'].includes(ext);
+}
+
+function getMimeType(ext) {
+  const types = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.pdf': 'application/pdf',
+    '.txt': 'text/plain',
+    '.wav': 'audio/wav',
+    '.mp3': 'audio/mpeg',
+    '.webm': 'audio/webm',
+    '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac',
+    '.ogg': 'audio/ogg',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  };
+  return types[ext] || 'application/octet-stream';
+}
+
+// Secure file serving endpoint with type-based handling
+app.get('/uploads/:filename', authMiddleware, async (req, res) => {
+  try {
+    const filename = req.params.filename;
+    const filePath = path.join(uploadDir, filename);
+
+    // Prevent directory traversal attacks
+    if (!filePath.startsWith(uploadDir)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    // Check if file exists
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+
+    const fileExt = path.extname(filePath).toLowerCase();
+    const mimetype = getMimeType(fileExt);
+
+    // Set appropriate headers based on file type
+    res.set('X-Content-Type-Options', 'nosniff');  // Prevent MIME sniffing
+
+    // Prevent execution with strict CSP for all files
+    res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline';");
+
+    if (isImageFile(fileExt)) {
+      // Images: allow inline viewing (no download)
+      res.set('Content-Type', mimetype);
+      res.set('Content-Disposition', 'inline');
+    } else if (isAudioFile(fileExt)) {
+      // Audio: allow inline playback with range request support
+      res.set('Content-Type', mimetype);
+      res.set('Content-Disposition', 'inline');
+      // Support range requests for seeking
+      const stat = fs.statSync(filePath);
+      const range = req.headers.range;
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+        res.status(206);
+        res.set('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        res.set('Content-Length', (end - start + 1).toString());
+        return fs.createReadStream(filePath, { start, end }).pipe(res);
+      }
+    } else {
+      // Documents/Other: force download
+      res.set('Content-Type', mimetype);
+      res.set('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+    }
+
+    // Send file
+    res.sendFile(filePath, (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).send('File not found');
+      }
+    });
+  } catch (err) {
+    console.error('File access error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 // Validate critical environment variables at startup
 const requiredEnvVars = ['JWT_SECRET'];
@@ -208,34 +341,6 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 mongoose.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true })
   .then(() => console.log('Connected to MongoDB'))
   .catch((err) => console.error('MongoDB connection error:', err));
-
-// Helpers - auth middleware (moved up so routes can reference it)
-const authMiddleware = async (req, res, next) => {
-  const auth = req.headers.authorization;
-  if (!auth) return res.status(401).json({ error: 'Missing token' });
-  const token = auth.replace('Bearer ', '');
-  try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = payload;
-    next();
-  } catch (err) {
-    return res.status(401).json({ error: 'Invalid token' });
-  }
-};
-
-const requireRoles = (...allowedRoles) => async (req, res, next) => {
-  try {
-    const profile = await Profile.findOne({ user_id: req.user.id }).lean();
-    const roles = profile?.roles || ['user'];
-    if (!roles.some((role) => allowedRoles.includes(role))) {
-      return res.status(403).json({ error: 'forbidden' });
-    }
-    req.profile = profile;
-    next();
-  } catch (err) {
-    return res.status(500).json({ error: 'role_lookup_failed' });
-  }
-};
 
 // Create HTTP server and Socket.IO server for realtime
 const server = http.createServer(app);
@@ -753,6 +858,219 @@ io.on('connection', (socket) => {
       console.warn('message_read error', err);
     }
   });
+
+  // ===== VIDEO CALLING EVENTS =====
+  // Initiate a new call
+  socket.on('call-user', async ({ receiver_id, conversation_id }) => {
+    try {
+      if (!socket.userId) return socket.emit('call-error', { error: 'Unauthorized' });
+      
+      // Verify conversation membership
+      const conv = await Conversation.findOne({ id: conversation_id }).lean();
+      if (!conv || !conv.participant_ids.includes(socket.userId) || !conv.participant_ids.includes(receiver_id)) {
+        return socket.emit('call-error', { error: 'Not a participant in this conversation' });
+      }
+
+      // Create call in service
+      const result = videoCallService.createCall(socket.userId, receiver_id, socket.id);
+      if (result.error) {
+        return socket.emit('call-error', { error: result.error });
+      }
+
+      const callId = result.callId;
+      
+      // Send incoming call to receiver
+      io.to(`user:${receiver_id}`).emit('incoming-call', {
+        callId,
+        caller_id: socket.userId,
+        conversation_id: conversation_id,
+      });
+
+      console.log(`[VideoCall] incoming-call sent to ${receiver_id}`);
+      socket.emit('call-initiated', { callId, receiver_id });
+    } catch (err) {
+      console.error('[VideoCall] call-user error:', err);
+      socket.emit('call-error', { error: 'Failed to initiate call' });
+    }
+  });
+
+  // Accept an incoming call
+  socket.on('accept-call', async ({ callId }) => {
+    try {
+      if (!socket.userId) return socket.emit('call-error', { error: 'Unauthorized' });
+
+      const result = videoCallService.acceptCall(callId, socket.userId, socket.id);
+      if (!result.success) {
+        return socket.emit('call-error', { error: result.error });
+      }
+
+      const call = result.call;
+      
+      // Notify caller that call was accepted
+      io.to(call.caller_socket_id).emit('call-accepted', {
+        callId,
+        receiver_id: socket.userId,
+      });
+
+      console.log(`[VideoCall] call-accepted sent to caller: ${call.caller_id}`);
+      socket.emit('call-connected', { callId });
+    } catch (err) {
+      console.error('[VideoCall] accept-call error:', err);
+      socket.emit('call-error', { error: 'Failed to accept call' });
+    }
+  });
+
+  // Reject an incoming call
+  socket.on('reject-call', async ({ callId }) => {
+    try {
+      if (!socket.userId) return socket.emit('call-error', { error: 'Unauthorized' });
+
+      const call = videoCallService.getCall(callId);
+      if (!call) return socket.emit('call-error', { error: 'Call not found' });
+
+      const result = videoCallService.rejectCall(callId, socket.userId);
+      if (!result.success) {
+        return socket.emit('call-error', { error: result.error });
+      }
+
+      // Notify caller
+      io.to(call.caller_socket_id).emit('call-rejected', {
+        callId,
+        reason: 'User rejected the call',
+      });
+
+      console.log(`[VideoCall] call-rejected sent to caller: ${call.caller_id}`);
+    } catch (err) {
+      console.error('[VideoCall] reject-call error:', err);
+      socket.emit('call-error', { error: 'Failed to reject call' });
+    }
+  });
+
+  // Send SDP offer from caller to receiver
+  socket.on('send-offer', async ({ callId, offer }) => {
+    try {
+      if (!socket.userId) return;
+
+      const call = videoCallService.getCall(callId);
+      if (!call || call.caller_id !== socket.userId) {
+        return socket.emit('call-error', { error: 'Unauthorized to send offer' });
+      }
+
+      // Forward offer to receiver
+      io.to(call.receiver_socket_id).emit('receive-offer', {
+        callId,
+        offer,
+      });
+    } catch (err) {
+      console.error('[VideoCall] send-offer error:', err);
+      socket.emit('call-error', { error: 'Failed to send offer' });
+    }
+  });
+
+  // Send SDP answer from receiver to caller
+  socket.on('send-answer', async ({ callId, answer }) => {
+    try {
+      if (!socket.userId) return;
+
+      const call = videoCallService.getCall(callId);
+      if (!call || call.receiver_id !== socket.userId) {
+        return socket.emit('call-error', { error: 'Unauthorized to send answer' });
+      }
+
+      // Forward answer to caller
+      io.to(call.caller_socket_id).emit('receive-answer', {
+        callId,
+        answer,
+      });
+    } catch (err) {
+      console.error('[VideoCall] send-answer error:', err);
+      socket.emit('call-error', { error: 'Failed to send answer' });
+    }
+  });
+
+  // Send ICE candidate
+  socket.on('send-ice-candidate', async ({ callId, candidate }) => {
+    try {
+      if (!socket.userId) return;
+
+      const call = videoCallService.getCall(callId);
+      if (!call) return;
+
+      // Verify user is part of this call
+      if (call.caller_id !== socket.userId && call.receiver_id !== socket.userId) {
+        return socket.emit('call-error', { error: 'Not part of this call' });
+      }
+
+      // Store and forward ICE candidate to peer
+      videoCallService.addIceCandidate(callId, socket.userId, candidate);
+      
+      const peerId = call.caller_id === socket.userId ? call.receiver_id : call.caller_id;
+      const peerSocketId = call.caller_id === socket.userId ? call.receiver_socket_id : call.caller_socket_id;
+      
+      io.to(peerSocketId).emit('receive-ice-candidate', {
+        callId,
+        candidate,
+      });
+    } catch (err) {
+      console.error('[VideoCall] send-ice-candidate error:', err);
+    }
+  });
+
+  // End call
+  socket.on('end-call', async ({ callId }) => {
+    try {
+      if (!socket.userId) return;
+
+      const call = videoCallService.getCall(callId);
+      if (!call) return;
+
+      // Verify user is part of this call
+      if (call.caller_id !== socket.userId && call.receiver_id !== socket.userId) {
+        return socket.emit('call-error', { error: 'Not part of this call' });
+      }
+
+      // Determine peer
+      const peerId = call.caller_id === socket.userId ? call.receiver_id : call.caller_id;
+      const peerSocketId = call.caller_id === socket.userId ? call.receiver_socket_id : call.caller_socket_id;
+
+      // End the call
+      const endedCall = videoCallService.endCall(callId, 'ended');
+
+      // Notify peer
+      if (peerSocketId) {
+        io.to(peerSocketId).emit('call-ended', {
+          callId,
+          duration: endedCall?.duration || 0,
+          reason: 'User ended the call',
+        });
+      }
+
+      socket.emit('call-ended', {
+        callId,
+        duration: endedCall?.duration || 0,
+      });
+    } catch (err) {
+      console.error('[VideoCall] end-call error:', err);
+      socket.emit('call-error', { error: 'Failed to end call' });
+    }
+  });
+
+  // Handle user disconnection - clean up active calls
+  const originalDisconnect = socket.disconnect.bind(socket);
+  socket._originalDisconnect = originalDisconnect;
+  socket.disconnect = function (close) {
+    if (socket.userId) {
+      const endedCall = videoCallService.handleUserDisconnect(socket.userId);
+      if (endedCall) {
+        const peerId = endedCall.caller_id === socket.userId ? endedCall.receiver_id : endedCall.caller_id;
+        io.to(`user:${peerId}`).emit('call-ended', {
+          callId: endedCall.id,
+          reason: 'Peer disconnected',
+        });
+      }
+    }
+    return originalDisconnect(close);
+  };
 });
 
 // Read receipt via socket: client notifies server when message displayed/decrypted
@@ -999,6 +1317,11 @@ app.post('/api/upload', authMiddleware, upload.single('file'), (req, res) => {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
+    const fileExt = path.extname(req.file.originalname).toLowerCase();
+    let messageType = 'file'; // default
+    if (isImageFile(fileExt)) messageType = 'image';
+    else if (isAudioFile(fileExt)) messageType = 'audio';
+
     const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
     
     res.json({
@@ -1008,7 +1331,8 @@ app.post('/api/upload', authMiddleware, upload.single('file'), (req, res) => {
         file_name: req.file.originalname,
         file_size: req.file.size,
         file_type: req.file.mimetype,
-        filename: req.file.filename
+        filename: req.file.filename,
+        messageType: messageType  // Auto-detect message type
       }
     });
   } catch (err) {
