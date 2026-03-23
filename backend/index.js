@@ -46,16 +46,17 @@ const allowedOrigins = [
 ].filter(Boolean);
 
 // ===== SECURITY FIX: CORS Configuration =====
-// CRITICAL: Reject requests without origin (prevents CSRF)
-// Remove wildcard patterns that accept any subdomain
+// SECURITY: Allow Chrome extension requests (which have no origin header)
+// AND validate whitelisted web origins to prevent CSRF
 app.use(cors({
   origin: (origin, callback) => {
-    // SECURITY: Require origin header - reject requests without origin to prevent CSRF
+    // SECURITY: Allow requests without origin (Chrome extension background scripts)
+    // Extensions don't send traditional origin headers but operate in secure sandbox
     if (!origin) {
-      return callback(new Error('CORS: origin header required'));
+      return callback(null, true);  // ✅ SAFE: Allow extension requests
     }
     
-    // Use explicit whitelist only - no wildcard patterns
+    // Use explicit whitelist only - no wildcard patterns (prevents CSRF)
     if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
@@ -91,6 +92,7 @@ const globalLimiter = rateLimit({
       path === '/api/conversations' || // ✓ Allow conversation fetches
       path.includes('/api/conversations/') || // ✓ Allow message fetches
       path === '/api/upload' || // ✓ Allow file uploads
+      path === '/api/analyze/content' || // ✓ Allow extension analysis (rate limited separately)
       path.startsWith('/socket.io') // ✓ Allow WebSocket connections
     );
   }

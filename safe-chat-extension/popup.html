@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Safe Chat AI</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <div class="popup-header">
+      <h1 class="title">🛡️ Safe Chat AI</h1>
+      <p class="subtitle">Real-time Content Protection</p>
+    </div>
+
+    <!-- Status Section -->
+    <div class="status-section">
+      <div class="status-item">
+        <span class="status-label">Status:</span>
+        <span class="status-badge" id="statusBadge">Active</span>
+      </div>
+      <div class="toggle-container">
+        <label class="toggle-switch">
+          <input type="checkbox" id="enableToggle" checked>
+          <span class="toggle-slider"></span>
+        </label>
+        <span class="toggle-label">Enable Protection</span>
+      </div>
+    </div>
+
+    <!-- Settings Section -->
+    <div class="settings-section">
+      <h3>Settings</h3>
+
+      <!-- API Endpoint -->
+      <div class="setting-item">
+        <label for="apiEndpoint">API Endpoint:</label>
+        <input 
+          type="text" 
+          id="apiEndpoint" 
+          class="input-field" 
+          placeholder="http://localhost:5000"
+          value="http://localhost:5000"
+        >
+      </div>
+
+      <!-- Analysis Mode -->
+      <div class="setting-item">
+        <label for="analysisMode">Detection Sensitivity:</label>
+        <select id="analysisMode" class="select-field">
+          <option value="lenient">Lenient (Only clear violations)</option>
+          <option value="moderate" selected>Moderate (Balanced)</option>
+          <option value="strict">Strict (Sensitive detection)</option>
+        </select>
+      </div>
+
+      <!-- Blur Intensity -->
+      <div class="setting-item">
+        <label for="blurIntensity">Blur Intensity:</label>
+        <div class="slider-container">
+          <input 
+            type="range" 
+            id="blurIntensity" 
+            class="slider" 
+            min="2" 
+            max="15" 
+            value="5"
+          >
+          <span id="blurValue">5px</span>
+        </div>
+      </div>
+
+      <!-- Show Warnings -->
+      <div class="setting-item">
+        <label class="checkbox-label">
+          <input type="checkbox" id="showWarnings" checked>
+          <span>Show Warning Badges</span>
+        </label>
+      </div>
+
+      <!-- Cache Results -->
+      <div class="setting-item">
+        <label class="checkbox-label">
+          <input type="checkbox" id="cacheResults" checked>
+          <span>Cache Analysis Results</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Stats Section -->
+    <div class="stats-section">
+      <h3>Session Statistics</h3>
+      <div class="stats-grid">
+        <div class="stat-item">
+          <div class="stat-number" id="analyzedCount">0</div>
+          <div class="stat-label">Messages Analyzed</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-number" id="flaggedCount">0</div>
+          <div class="stat-label">Flagged</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-number" id="flagPercentage">0%</div>
+          <div class="stat-label">Flag Rate</div>
+        </div>
+      </div>
+      <button id="clearStatsBtn" class="btn-secondary">Clear Statistics</button>
+    </div>
+
+    <!-- Cache Management -->
+    <div class="cache-section">
+      <h3>Cache Management</h3>
+      <p class="info-text">Analysis results are cached for 1 hour to improve performance.</p>
+      <button id="clearCacheBtn" class="btn-secondary">Clear Cache</button>
+    </div>
+
+    <!-- Supported Platforms -->
+    <div class="platforms-section">
+      <h3>Supported Platforms</h3>
+      <div class="platform-list">
+        <div class="platform-item">
+          <span class="platform-icon">💬</span>
+          <span>WhatsApp Web</span>
+        </div>
+        <div class="platform-item">
+          <span class="platform-icon">📷</span>
+          <span>Instagram</span>
+        </div>
+        <div class="platform-item">
+          <span class="platform-icon">✈️</span>
+          <span>Telegram Web</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="popup-footer">
+      <p class="footer-text">Version 1.0.0 | <a href="#" class="footer-link" id="privacyLink">Privacy Policy</a></p>
+      <div class="powered-by">
+        Powered by Safe Chat AI
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
