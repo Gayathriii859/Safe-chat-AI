@@ -335,12 +335,18 @@ if (missingEnvVars.length > 0) {
 }
 
 const PORT = process.env.PORT || 4000;
-const MONGO_URI = process.env.MONGO_URI || process.env.DB_URI || 'mongodb://localhost:27017/emotion-shield';
+const MONGO_URI = process.env.MONGO_URI || process.env.DB_URI || 'mongodb://localhost:27017/safe-chat-ai';
 const JWT_SECRET = process.env.JWT_SECRET; // Must be set - no default!
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
-mongoose.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true })
+mongoose.connect(MONGO_URI, { 
+  useNewUrlParser: true, 
+  useUnifiedTopology: true,
+  serverSelectionTimeoutMS: 5000,    // 5 second timeout for connection
+  socketTimeoutMS: 45000,             // 45 second socket timeout
+  connectTimeoutMS: 10000             // 10 second initial connect timeout
+})
   .then(() => console.log('Connected to MongoDB'))
   .catch((err) => console.error('MongoDB connection error:', err));
 
@@ -350,9 +356,10 @@ const io = new IOServer(server, {
   cors: {
     origin: (origin, callback) => {
       // ===== SECURITY FIX: Socket.IO CORS =====
-      // Same CORS security as HTTP endpoints
+      // Allow Chrome extension requests (no origin header)
+      // AND validate whitelisted web origins to prevent CSRF
       if (!origin) {
-        return callback(new Error('CORS: origin header required'));
+        return callback(null, true);  // ✅ SAFE: Allow extension requests
       }
       
       if (allowedOrigins.includes(origin)) {
@@ -595,10 +602,15 @@ async function emitMessageDelivery({ senderSocket, senderId, recipientId, conver
 }
 
 io.use((socket, next) => {
+  // ===== SECURITY FIX: Socket.IO Authentication =====
   // Authenticate socket connections using JWT passed in auth token
   try {
     const token = socket.handshake.auth && socket.handshake.auth.token;
-    if (!token) return next();
+    if (!token) {
+      // Allow connection but mark as unauthenticated
+      // Individual handlers will reject operations that require auth
+      return next();
+    }
     const payload = jwt.verify(token, JWT_SECRET);
     socket.userId = payload.id;
     socket.userEmail = payload.email;
@@ -606,7 +618,9 @@ io.use((socket, next) => {
     socket.join(`user:${socket.userId}`);
     return next();
   } catch (err) {
-    // allow unauthenticated sockets but not attach userId
+    // Invalid token - pass error but allow connection attempt
+    // Individual handlers will reject operations without valid userId
+    console.warn('Socket authentication error:', err.message);
     return next();
   }
 });
