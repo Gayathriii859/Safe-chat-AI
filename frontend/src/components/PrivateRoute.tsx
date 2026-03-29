@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { getAccessToken } from '../lib/securityUtils';
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 /**
  * PrivateRoute Component - Protects routes based on authentication and role
  */
@@ -25,7 +27,7 @@ export const PrivateRoute: React.FC<{
         }
 
         // Verify token with backend
-        const response = await fetch('/api/auth/me', {
+        const response = await fetch(`${BACKEND_URL}/api/auth/session`, {
           headers: {
             'Authorization': `Bearer ${token}`
           }

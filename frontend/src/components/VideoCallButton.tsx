@@ -7,6 +7,14 @@ import React, { useState } from 'react';
 import { Video, Loader2, AlertCircle } from 'lucide-react';
 import { useVideoCall } from '../contexts/VideoCallContext';
 import { Button } from './ui/button';
+import { PermissionErrorModal } from './PermissionErrorModal';
+import {
+  checkBrowserSupport,
+  checkHTTPSupport,
+  checkMediaPermissions,
+  parseMediaError,
+  type PermissionError,
+} from '../utils/mediaPermissions';
 
 interface VideoCallButtonProps {
   peerId: string;
@@ -24,6 +32,8 @@ export const VideoCallButton: React.FC<VideoCallButtonProps> = ({
   const { initiateCall, activeCall, incomingCall, callError } = useVideoCall();
   const [isLoading, setIsLoading] = useState(false);
   const [showError, setShowError] = useState<string | null>(null);
+  const [permissionError, setPermissionError] = useState<PermissionError | null>(null);
+  const [showErrorModal, setShowErrorModal] = useState(false);
 
   const isInCall = activeCall !== null || incomingCall !== null;
   const isThisConversation = activeCall?.conversationId === conversationId;
@@ -38,12 +48,67 @@ export const VideoCallButton: React.FC<VideoCallButtonProps> = ({
     try {
       setIsLoading(true);
       setShowError(null);
+      setPermissionError(null);
+
+      // Check browser support
+      const browserSupport = checkBrowserSupport();
+      if (!browserSupport.supported) {
+        const error = parseMediaError(
+          new Error(`Browser not supported: ${browserSupport.issues.join(', ')}`)
+        );
+        setPermissionError(error);
+        setShowErrorModal(true);
+        throw error;
+      }
+
+      // Check HTTPS
+      const httpsSupport = checkHTTPSupport();
+      if (!httpsSupport.supported) {
+        const error: PermissionError = {
+          code: 'HTTPS_REQUIRED',
+          message: httpsSupport.message,
+          userMessage: httpsSupport.message,
+          recoverySteps: [
+            '1. Ensure the URL starts with "https://"',
+            '2. If using localhost, this should work in development',
+            '3. For production, deploy with HTTPS enabled',
+          ],
+        };
+        setPermissionError(error);
+        setShowErrorModal(true);
+        throw error;
+      }
+
+      // Check media permissions
+      const permissions = await checkMediaPermissions();
+      if (permissions.camera === 'denied' || permissions.microphone === 'denied') {
+        const error: PermissionError = {
+          code: 'PERMISSION_DENIED',
+          message: 'Permissions denied',
+          userMessage:
+            'Camera and microphone permissions are denied. Please enable them in browser settings.',
+          recoverySteps: [
+            '1. Click the lock icon in your browser address bar',
+            '2. Find "Camera" and "Microphone" in the permissions list',
+            '3. Change both to "Allow"',
+            '4. Refresh this page and try calling again',
+          ],
+        };
+        setPermissionError(error);
+        setShowErrorModal(true);
+        throw error;
+      }
+
+      // Initiate the call
       await initiateCall(peerId, conversationId, peerUsername);
     } catch (err) {
       const error = (err as Error).message || 'Failed to initiate call';
-      setShowError(error);
       console.error('[VideoCall] Initiate Call Error:', error);
-      setTimeout(() => setShowError(null), 5000);
+      // Don't close auto-dismiss for permission errors (modal will handle it)
+      if (!permissionError && error !== 'PERMISSION_DENIED') {
+        setShowError(error);
+        setTimeout(() => setShowError(null), 5000);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -101,6 +166,16 @@ export const VideoCallButton: React.FC<VideoCallButtonProps> = ({
       {isLoading && (
         <div className="absolute -bottom-1 left-0 right-0 h-1 bg-gradient-to-r from-green-400 to-blue-500 rounded-full animate-pulse" />
       )}
+
+      {/* Permission Error Modal */}
+      <PermissionErrorModal
+        error={permissionError}
+        onClose={() => {
+          setShowErrorModal(false);
+          setPermissionError(null);
+        }}
+        onRetry={showErrorModal ? handleStartCall : undefined}
+      />
     </div>
   );
 };

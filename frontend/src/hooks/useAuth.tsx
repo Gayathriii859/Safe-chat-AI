@@ -30,18 +30,29 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     // Load session from window.storage token (backend JWT)
-    // Skip the session endpoint call to reduce resource usage - just verify token exists
     (async () => {
       try {
         const token = await window.storage.getItem('token');
+        const cachedUser = await window.storage.getItem('user');
+        
         if (token) {
           // Token exists - set as authenticated
-          // Don't call session endpoint on initial load to reduce resource usage
           setSession({ token });
-          // Try to load user info but don't fail if it times out
+          
+          // Restore cached user data immediately to prevent redirect to auth
+          if (cachedUser) {
+            try {
+              const parsedUser = typeof cachedUser === 'string' ? JSON.parse(cachedUser) : cachedUser;
+              setUser(parsedUser);
+            } catch (e) {
+              console.debug('Failed to parse cached user:', e);
+            }
+          }
+          
+          // Fetch fresh user info in the background
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 3000);
+            const timeoutId = setTimeout(() => controller.abort(), 5000);
             
             const res = await fetch(`${BACKEND_URL}/api/auth/session`, { 
               headers: { Authorization: `Bearer ${token}` },
@@ -53,11 +64,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               const data = await res.json();
               if (data?.user) {
                 setUser(data.user);
+                // Update cached user data
+                try {
+                  await window.storage.setItem('user', JSON.stringify(data.user));
+                } catch (e) {
+                  console.debug('Failed to cache user data:', e);
+                }
               }
+            } else if (res.status === 401) {
+              // Token is invalid - clear everything
+              await window.storage.removeItem('token');
+              await window.storage.removeItem('user');
+              setUser(null);
+              setSession(null);
             }
           } catch (e) {
-            // Session call failed - that's okay, token is still valid
-            console.debug('Session fetch failed (timeout ok):', e);
+            // Session call failed but we have cached data, don't logout
+            console.debug('Session fetch failed (cached data ok):', e);
           }
         }
       } catch (e) {
@@ -70,14 +93,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const res = await fetch(`${BACKEND_URL}/api/auth/signin`, {
+      const res = await fetch(`${BACKEND_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
       const data = await res.json();
-      if (data?.token) {
-        await window.storage.setItem('token', data.token);
+      // Backend returns 'accessToken', not 'token'
+      if (data?.accessToken) {
+        await window.storage.setItem('token', data.accessToken);
+        // Cache user data for persistence across page refreshes
+        if (data.user) {
+          await window.storage.setItem('user', JSON.stringify(data.user));
+        }
         setUser(data.user);
         navigate('/');
         return { error: null };
@@ -117,6 +145,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const data = await res.json();
       if (data?.token) {
         await window.storage.setItem('token', data.token);
+        // Cache user data for persistence across page refreshes
+        if (data.user) {
+          await window.storage.setItem('user', JSON.stringify(data.user));
+        }
         setUser(data.user);
         setSession({ token: data.token });
         navigate('/');
@@ -131,8 +163,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const signOut = async () => {
     try {
       await window.storage.removeItem('token');
+      await window.storage.removeItem('user');
     } catch (e) {
-      console.debug('Failed to remove token from storage', e);
+      console.debug('Failed to remove auth data from storage', e);
     }
     setUser(null);
     setSession(null);

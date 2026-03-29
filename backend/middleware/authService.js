@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const { v4: uuidv4 } = require('uuid');
 const User = require('../models/user');
 const { generateAccessToken, generateRefreshToken, JWT_EXPIRE, REFRESH_TOKEN_EXPIRE } = require('./auth');
 const { securityLogger } = require('./logging');
@@ -155,7 +156,7 @@ const registerUser = async (email, password, name, ipAddress) => {
   user = new User({
     email: email.toLowerCase(),
     passwordHash,
-    id: crypto.randomBytes(16).toString('hex'),
+    id: uuidv4(),
     role: 'user',
     permissions: ['read:own_messages', 'create:messages'],
     isEmailVerified: false,
@@ -222,9 +223,9 @@ const loginUser = async (email, password, ipAddress, deviceInfo) => {
   const sessionId = crypto.randomBytes(16).toString('hex');
   await createSession(user, sessionId, deviceInfo, ipAddress);
 
-  // Generate tokens
-  const accessToken = generateAccessToken(user._id.toString());
-  const refreshToken = generateRefreshToken(user._id.toString());
+  // Generate tokens using UUID for consistency
+  const accessToken = generateAccessToken(user.id || user._id.toString());
+  const refreshToken = generateRefreshToken(user.id || user._id.toString());
 
   // Store refresh token in DB
   user.refreshTokens = user.refreshTokens || [];
@@ -243,6 +244,7 @@ const loginUser = async (email, password, ipAddress, deviceInfo) => {
     accessToken,
     refreshToken,
     user: {
+      id: user.id,           // ← Return UUID
       _id: user._id,
       email: user.email,
       role: user.role,
@@ -269,12 +271,13 @@ const refreshAccessToken = async (refreshToken) => {
     throw new Error('Refresh token expired');
   }
 
-  // Generate new access token
-  const newAccessToken = generateAccessToken(user._id.toString());
+  // Generate new access token using UUID for consistency
+  const newAccessToken = generateAccessToken(user.id || user._id.toString());
 
   return {
     accessToken: newAccessToken,
     user: {
+      id: user.id,
       _id: user._id,
       email: user.email,
       role: user.role

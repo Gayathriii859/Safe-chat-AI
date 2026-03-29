@@ -6,6 +6,8 @@ import { Badge } from './ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { AlertCircle, CheckCircle, Upload, Send, FileText, AlertTriangle } from 'lucide-react';
 
+const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:4000';
+
 interface AnalysisResult {
   success: boolean;
   text: string;
@@ -68,7 +70,7 @@ const ContentAnalyzer: React.FC = () => {
     setError(null);
     
     try {
-      const response = await fetch('/api/analyze/content', {
+      const response = await fetch(`${BACKEND_URL}/api/analyze/content`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 

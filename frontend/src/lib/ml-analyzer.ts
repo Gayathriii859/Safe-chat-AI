@@ -44,8 +44,19 @@ const initModels = async () => {
       )) as unknown as ((text: string) => Promise<unknown>);
       console.log('✓ Emotion model loaded successfully');
     } catch (error) {
-      console.warn('Emotion model failed, will use rule-based fallback:', error);
-  emotionClassifier = null;
+      console.warn('WebGPU failed for emotion model, falling back to WASM:', error);
+      try {
+        // Retry with WASM fallback
+        emotionClassifier = (await pipeline(
+          'text-classification',
+          'Xenova/distilbert-base-uncased-emotion',
+          { dtype: 'q8' }
+        )) as unknown as ((text: string) => Promise<unknown>);
+        console.log('✓ Emotion model loaded with WASM fallback');
+      } catch (fallbackError) {
+        console.error('Failed to load emotion model even with WASM fallback:', fallbackError);
+        emotionClassifier = null;
+      }
     }
   }
 
@@ -62,8 +73,19 @@ const initModels = async () => {
       )) as unknown as ((text: string) => Promise<unknown>);
       console.log('✓ Sentiment model loaded successfully');
     } catch (error) {
-      console.warn('Sentiment model failed, will use fallback');
-      sentimentClassifier = null;
+      console.warn('WebGPU failed for sentiment model, falling back to WASM:', error);
+      try {
+        // Retry with WASM fallback
+        sentimentClassifier = (await pipeline(
+          'sentiment-analysis',
+          'Xenova/distilbert-base-uncased-finetuned-sst-2-english',
+          { dtype: 'q8' }
+        )) as unknown as ((text: string) => Promise<unknown>);
+        console.log('✓ Sentiment model loaded with WASM fallback');
+      } catch (fallbackError) {
+        console.error('Failed to load sentiment model even with WASM fallback:', fallbackError);
+        sentimentClassifier = null;
+      }
     }
   }
 };

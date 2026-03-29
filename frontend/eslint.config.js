@@ -14,10 +14,6 @@ export default [
       sourceType: "module",
       globals: globals.browser,
       parser: tsParser,
-      parserOptions: {
-        ecmaFeatures: { jsx: true },
-        sourceType: "module",
-      },
     },
     plugins: {
       "@typescript-eslint": tsPlugin,

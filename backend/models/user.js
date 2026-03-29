@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
+const { v4: uuidv4 } = require('uuid');
 
 const userSchema = new mongoose.Schema({
-  id: { type: String, unique: true, sparse: true },
+  id: { type: String, unique: true, required: true, default: uuidv4 },
   email: { type: String, unique: true, lowercase: true, trim: true, required: true },
   passwordHash: { type: String },
   

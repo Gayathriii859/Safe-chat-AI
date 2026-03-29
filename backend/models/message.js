@@ -19,10 +19,11 @@ const messageSchema = new mongoose.Schema({
   // Audio-specific metadata
   audio_duration: { type: Number, default: null }, // Duration in seconds
   audio_waveform: { type: String, default: null }, // Base64 encoded waveform data for visualization
-  // User and conversation info
+  // User and conversation/group info
   user_id: String,
   recipient_id: String,
   conversation_id: String,
+  group_id: { type: String, default: null }, // For group messages
   created_at: String,
   // Moderation and toxicity
   is_abusive: Boolean,
@@ -48,10 +49,12 @@ const messageSchema = new mongoose.Schema({
 // ===== DATABASE INDEXES =====
 // Add indexes on frequently queried fields to improve query performance
 messageSchema.index({ conversation_id: 1, created_at: -1 }); // For fetching conversation messages
+messageSchema.index({ group_id: 1, created_at: -1 }); // For fetching group messages
 messageSchema.index({ user_id: 1, created_at: -1 }); // For user-specific queries
 messageSchema.index({ id: 1 }, { unique: true }); // Unique constraint on message ID
 messageSchema.index({ is_abusive: 1, created_at: -1 }); // For finding toxic messages
 messageSchema.index({ conversation_id: 1, is_quarantined: 1 }); // For moderation queries
+messageSchema.index({ group_id: 1, is_quarantined: 1 }); // For group message moderation queries
 messageSchema.index({ user_id: 1, conversation_id: 1, content: 1, created_at: -1 }); // For duplicate message detection
 
 module.exports = mongoose.model('Message', messageSchema);

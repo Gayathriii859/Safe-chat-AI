@@ -55,6 +55,12 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
   
   const socketRef = useRef(socket);
   const activeCallIdRef = useRef<string | null>(null);
+  const callContextRef = useRef<{
+    peerId: string;
+    conversationId: string;
+    peerUsername?: string;
+    isInitiator: boolean;
+  } | null>(null);
 
   useEffect(() => {
     socketRef.current = socket;
@@ -80,6 +86,19 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     console.log('[VideoCall] Call initiated:', data);
     activeCallIdRef.current = data.callId;
     setCallError(null);
+
+    // Set active call state with context from callContextRef
+    if (callContextRef.current) {
+      const context = callContextRef.current;
+      setActiveCall({
+        callId: data.callId,
+        peerId: context.peerId,
+        peerUsername: context.peerUsername,
+        conversationId: context.conversationId,
+        startedAt: Date.now(),
+        isInitiator: true,
+      });
+    }
   }, []);
 
   // Call accepted
@@ -113,6 +132,7 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
   const handleCallEnded = useCallback((data: { callId: string; duration?: number; reason?: string }) => {
     console.log('[VideoCall] Call ended:', data);
     activeCallIdRef.current = null;
+    callContextRef.current = null;
     setIncomingCall(null);
     setActiveCall(null);
   }, []);
@@ -122,6 +142,7 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     console.error('[VideoCall] Error:', data.error);
     setCallError(data.error);
     activeCallIdRef.current = null;
+    callContextRef.current = null;
   }, []);
 
   // Register socket handlers
@@ -175,6 +196,14 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
           throw new Error('You are already in a call');
         }
 
+        // Store call context for use in handleCallInitiated
+        callContextRef.current = {
+          peerId,
+          conversationId,
+          peerUsername,
+          isInitiator: true,
+        };
+
         // Emit call-user event
         socketRef.current.emit('call-user', {
           receiver_id: peerId,
@@ -225,6 +254,7 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
         socketRef.current.emit('end-call', { callId: id });
       }
       activeCallIdRef.current = null;
+      callContextRef.current = null;
       setActiveCall(null);
       setIncomingCall(null);
     } catch (err) {

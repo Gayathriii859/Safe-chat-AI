@@ -41,7 +41,7 @@ if (JWT_SECRET === REFRESH_TOKEN_SECRET) {
  */
 const generateAccessToken = (userId) => {
   return jwt.sign(
-    { userId, type: 'access' },
+    { id: userId, type: 'access' },  // Use 'id' field instead of 'userId' for consistency
     JWT_SECRET,
     { expiresIn: JWT_EXPIRE }
   );
@@ -52,7 +52,7 @@ const generateAccessToken = (userId) => {
  */
 const generateRefreshToken = (userId) => {
   return jwt.sign(
-    { userId, type: 'refresh' },
+    { id: userId, type: 'refresh' },
     REFRESH_TOKEN_SECRET,
     { expiresIn: REFRESH_TOKEN_EXPIRE }
   );
@@ -86,9 +86,31 @@ const authenticate = async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
-    const user = await User.findById(decoded.userId);
+    // Try to find user by ID field (UUID) first, then fallback to MongoDB _id
+    let user = null;
+    
+    if (decoded.id) {
+      // New format: token contains UUID id field
+      user = await User.findOne({ id: decoded.id });
+    }
+    
+    if (!user && decoded.userId) {
+      // Fallback: old format with userId (MongoDB _id)
+      try {
+        user = await User.findById(decoded.userId);
+      } catch (e) {
+        // Invalid ObjectId format, continue
+      }
+    }
+
     if (!user || !user.isActive) {
       return res.status(401).json({ error: 'User not found or inactive' });
+    }
+
+    // Validate that user has an ID field (critical for permission checks)
+    if (!user.id) {
+      console.error('User missing id field:', user._id);
+      return res.status(401).json({ error: 'User record invalid - missing id field' });
     }
 
     // Update last activity
@@ -96,6 +118,7 @@ const authenticate = async (req, res, next) => {
     await user.save();
 
     req.user = user;
+    req.userId = user.id;  // Also set for easy access
     next();
   } catch (error) {
     console.error('Auth error:', error);

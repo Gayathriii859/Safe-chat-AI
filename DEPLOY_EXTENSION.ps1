@@ -39,7 +39,7 @@ function Test-Backend {
             
             # Try to ping the API
             try {
-                $healthCheck = Invoke-WebRequest -Uri "$API_ENDPOINT/api/health" -TimeoutSec 3 -ErrorAction Stop
+                $null = Invoke-WebRequest -Uri "$API_ENDPOINT/api/health" -TimeoutSec 3 -ErrorAction Stop
                 Write-Success "[✓] API Health Check: OK"
                 return $true
             } catch {
@@ -169,7 +169,7 @@ function Find-ChromePath {
 }
 
 # Function to generate deployment report
-function Generate-Report {
+function New-DeploymentReport {
     Write-Info ""
     Write-Info "[5/5] Generating Deployment Report..."
     Write-Info "-------------------------------------------"
@@ -226,7 +226,10 @@ For issues, check the guides or backend logs.
 # Main execution
 try {
     # Run verification steps
-    $backendOk = $SkipBackendCheck ? $true : (Test-Backend)
+    if (-not $SkipBackendCheck) {
+        $null = Test-Backend
+    }
+    
     $filesOk = Test-ExtensionFiles
     $manifestOk = Test-ManifestJSON
     
@@ -240,7 +243,7 @@ try {
     $chromePath = Find-ChromePath
     
     # Generate report
-    Generate-Report
+    New-DeploymentReport
     
     # Success summary
     Write-Success ""

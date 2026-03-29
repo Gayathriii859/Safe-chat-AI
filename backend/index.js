@@ -22,16 +22,22 @@ const Conversation = require('./models/conversation');
 const ModerationAlert = require('./models/moderation_alert');
 const TextAnalysis = require('./models/text_analysis');
 const ToxicFlaggedMessage = require('./models/toxic_flagged_message');
+const Group = require('./models/group');
+const { GroupMembers } = require('./models/groupMembers');
+const groupsRouter = require('./routes/groups');
 const toxicityAlertsRouter = require('./routes/toxicityAlerts');
 const contentAnalysisRouter = require('./routes/contentAnalysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 const { analyzeMessageAndNotify } = require('./services/toxicMessageHandler');
 const VideoCallingService = require('./services/videoCalling');
+const GroupVideoCalling = require('./services/groupVideoCalling');
+const setupGroupVideoHandlers = require('./socketHandlers/groupVideoHandlers');
 
 const app = express();
 
-// Initialize video calling service
+// Initialize video calling services
 const videoCallService = new VideoCallingService();
+const groupVideoCallService = GroupVideoCalling; // Already instantiated in groupVideoCalling.js
 
 // CORS configuration for production and development
 const allowedOrigins = [
@@ -39,6 +45,8 @@ const allowedOrigins = [
   'http://127.0.0.1:8080',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'https://safe-chat-ai.netlify.app',
@@ -84,6 +92,8 @@ const globalLimiter = rateLimit({
   // Skip rate limiting for safe routes like health checks and session checks
   skip: (req) => {
     const path = req.path;
+    const isGroupGetRequest = path.includes('/api/groups/') && req.method === 'GET';
+    
     return (
       path === '/health' ||
       path === '/api/health' ||
@@ -91,6 +101,8 @@ const globalLimiter = rateLimit({
       path === '/api/user/profile' || // ✓ Allow frequent profile checks
       path === '/api/conversations' || // ✓ Allow conversation fetches
       path.includes('/api/conversations/') || // ✓ Allow message fetches
+      path === '/api/groups/user/my-groups' || // ✓ Allow user groups fetch
+      isGroupGetRequest || // ✓ Allow group message fetches
       path === '/api/upload' || // ✓ Allow file uploads
       path === '/api/analyze/content' || // ✓ Allow extension analysis (rate limited separately)
       path.startsWith('/socket.io') // ✓ Allow WebSocket connections
@@ -143,15 +155,79 @@ app.use((req, res, next) => {
 // ===== Helpers: Authentication Middleware =====
 // CRITICAL: Must be defined before any routes that use it
 const authMiddleware = async (req, res, next) => {
-  const auth = req.headers.authorization;
-  if (!auth) return res.status(401).json({ error: 'Missing token' });
-  const token = auth.replace('Bearer ', '');
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = payload;
+    const auth = req.headers.authorization;
+    if (!auth) {
+      console.warn('Auth: No authorization header');
+      return res.status(401).json({ error: 'Missing token' });
+    }
+    
+    const token = auth.replace('Bearer ', '').trim();
+    if (!token) {
+      console.warn('Auth: Empty token after parsing');
+      return res.status(401).json({ error: 'Invalid token format' });
+    }
+
+    // Verify JWT token
+    let payload;
+    try {
+      payload = jwt.verify(token, JWT_SECRET);
+    } catch (verifyErr) {
+      console.error('Auth: JWT verification failed:', verifyErr.message);
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+
+    if (!payload) {
+      console.warn('Auth: JWT payload is empty');
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+
+    // Try to find user by 'id' field first (preferred), then by '_id' as fallback
+    let user = null;
+    
+    if (payload.id) {
+      user = await User.findOne({ id: payload.id }).lean();
+      if (!user) {
+        console.warn(`Auth: User not found with id field: ${payload.id}`);
+      }
+    }
+    
+    // Fallback: Try to find by MongoDB _id if 'id' lookup failed
+    if (!user && payload._id) {
+      user = await User.findById(payload._id).lean();
+      if (!user) {
+        console.warn(`Auth: User not found with _id field: ${payload._id}`);
+      }
+    }
+
+    // Last resort: Try to find by userId field (from newer auth system)
+    if (!user && payload.userId) {
+      user = await User.findById(payload.userId).lean();
+      if (!user) {
+        console.warn(`Auth: User not found with userId field: ${payload.userId}`);
+      }
+    }
+
+    if (!user) {
+      console.error('Auth: User not found in database. Payload:', { id: payload.id, _id: payload._id, userId: payload.userId });
+      return res.status(401).json({ error: 'User not found' });
+    }
+
+    // Check if user is active
+    if (user.isActive === false) {
+      console.warn(`Auth: User account is inactive: ${user.email}`);
+      return res.status(401).json({ error: 'User account is inactive' });
+    }
+
+    req.user = user;
     next();
   } catch (err) {
-    return res.status(401).json({ error: 'Invalid token' });
+    console.error('Auth middleware error:', {
+      message: err.message,
+      name: err.name,
+      stack: err.stack?.split('\n')[0]
+    });
+    return res.status(401).json({ error: 'Authentication failed' });
   }
 };
 
@@ -262,6 +338,35 @@ function getMimeType(ext) {
   };
   return types[ext] || 'application/octet-stream';
 }
+
+/**
+ * Helper function to find a conversation by either custom id or MongoDB _id
+ * Handles both UUID and ObjectId formats
+ */
+const findConversation = async (convId, options = {}) => {
+  if (!convId) return null;
+  
+  try {
+    // First, try to find by custom id field
+    let conv = await Conversation.findOne({ id: convId }).lean();
+    if (conv) return conv;
+    
+    // Try MongoDB _id (handle both valid and invalid ObjectIds)
+    try {
+      conv = await Conversation.findById(convId).lean();
+      if (conv) return conv;
+    } catch (e) {
+      // Invalid ObjectId format, continue
+    }
+    
+    return null;
+  } catch (err) {
+    if (options.logError) {
+      console.error('Error finding conversation:', err);
+    }
+    return null;
+  }
+};
 
 // Secure file serving endpoint with type-based handling
 app.get('/uploads/:filename', authMiddleware, async (req, res) => {
@@ -625,6 +730,9 @@ io.use((socket, next) => {
   }
 });
 
+// Register group video call handlers
+setupGroupVideoHandlers(io, groupVideoCallService);
+
 io.on('connection', (socket) => {
   console.log('socket connected', socket.id, socket.userId ? `(user: ${socket.userId})` : '(anonymous)');
 
@@ -675,7 +783,9 @@ io.on('connection', (socket) => {
   socket.on('leave_conversation', (convId) => {
     try {
       socket.leave(`conversation:${convId}`);
-    } catch (err) {}
+    } catch (err) {
+      console.error('Error leaving conversation:', err);
+    }
   });
 
   // Client can send messages over socket; server validates and persists
@@ -724,6 +834,151 @@ io.on('connection', (socket) => {
         client_temp_id: payload?.client_temp_id,
         timestamp: new Date().toISOString()
       });
+    }
+  });
+
+  // Group message handler
+  socket.on('send_group_message', async (payload) => {
+    try {
+      if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
+      
+      const { group_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type, messageType, audio_duration, audio_waveform } = payload || {};
+      
+      if (!group_id) {
+        return socket.emit('error', { error: 'group_id_required', client_temp_id });
+      }
+
+      // Verify user is member of group
+      const Group = require('./models/group');
+      const GroupMembers = require('./models/groupMembers');
+      
+      const group = await Group.findOne({ id: group_id }).lean();
+      if (!group) {
+        return socket.emit('error', { error: 'group_not_found', client_temp_id });
+      }
+
+      const membership = await GroupMembers.findOne({ group_id, user_id: socket.userId }).lean();
+      if (!membership) {
+        return socket.emit('error', { error: 'not_group_member', client_temp_id });
+      }
+
+      if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) {
+        return socket.emit('error', { error: 'missing_encrypted_payload_or_content', client_temp_id });
+      }
+
+      // Process message with moderation for group
+      const { payloadOut, decision, senderProfile } = await persistModeratedMessage({
+        senderId: socket.userId,
+        payload: { ...payload, group_id },
+        groupId: group_id,
+      });
+
+      // Clear typing indicator
+      if (group_id && global.typingUsers[`group:${group_id}`] && global.typingUsers[`group:${group_id}`][socket.userId]) {
+        delete global.typingUsers[`group:${group_id}`][socket.userId];
+        socket.to(`group:${group_id}`).emit('user_stopped_typing', {
+          user_id: socket.userId,
+          group_id
+        });
+      }
+
+      // Emit to all group members
+      io.to(`group:${group_id}`).emit('group_message', {
+        ...payloadOut,
+        group_id,
+        sender_id: socket.userId,
+        sender_profile: senderProfile,
+        moderation_decision: decision,
+        client_temp_id,
+        timestamp: new Date().toISOString(),
+      });
+
+      // ACK to sender
+      socket.emit('message_sent', {
+        client_temp_id,
+        server_id: payloadOut.id,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('send_group_message error', err);
+      socket.emit('error', { 
+        error: 'failed_to_send_group_message', 
+        message: err.message,
+        client_temp_id: payload?.client_temp_id,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // Join group room
+  socket.on('join_group', async (groupId) => {
+    try {
+      if (!socket.userId) return;
+      const GroupMembers = require('./models/groupMembers');
+      const membership = await GroupMembers.findOne({ group_id: groupId, user_id: socket.userId }).lean();
+      if (!membership) return;
+      socket.join(`group:${groupId}`);
+      
+      // Notify group that user joined
+      io.to(`group:${groupId}`).emit('user_joined_group', {
+        user_id: socket.userId,
+        group_id: groupId,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn('join_group error', err);
+    }
+  });
+
+  // Leave group room
+  socket.on('leave_group', (groupId) => {
+    try {
+      socket.leave(`group:${groupId}`);
+      io.to(`group:${groupId}`).emit('user_left_group', {
+        user_id: socket.userId,
+        group_id: groupId,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('Error leaving group:', err);
+    }
+  });
+
+  // Typing indicators for groups
+  socket.on('group_typing_start', async ({ group_id }) => {
+    try {
+      if (!socket.userId || !group_id) return;
+      const GroupMembers = require('./models/groupMembers');
+      const membership = await GroupMembers.findOne({ group_id, user_id: socket.userId }).lean();
+      if (!membership) return;
+
+      if (!global.typingUsers[`group:${group_id}`]) global.typingUsers[`group:${group_id}`] = {};
+      global.typingUsers[`group:${group_id}`][socket.userId] = Date.now();
+
+      const userProfiles = await require('./models/user').find({ id: { $in: Object.keys(global.typingUsers[`group:${group_id}`]) } }).select('id username').lean();
+
+      socket.to(`group:${group_id}`).emit('group_user_typing', {
+        user_id: socket.userId,
+        group_id,
+        typing_users: userProfiles,
+      });
+    } catch (err) {
+      console.error('group_typing_start error', err);
+    }
+  });
+
+  socket.on('group_typing_stop', async ({ group_id }) => {
+    try {
+      if (!socket.userId || !group_id) return;
+      if (global.typingUsers[`group:${group_id}`]) {
+        delete global.typingUsers[`group:${group_id}`][socket.userId];
+      }
+      socket.to(`group:${group_id}`).emit('user_stopped_typing_group', {
+        user_id: socket.userId,
+        group_id,
+      });
+    } catch (err) {
+      console.error('Error in group_typing_stop:', err);
     }
   });
 
@@ -1428,13 +1683,77 @@ app.post('/api/auth/signin', authLimiter, async (req, res) => {
   }
 });
 
+// Alias for /api/auth/signin with frontend-compatible response format
+app.post('/api/auth/login', authLimiter, async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' });
+    }
+    
+    const user = await User.findOne({ email: email.toLowerCase().trim() });
+    if (!user) {
+      console.warn(`Login: User not found with email: ${email}`);
+      return res.status(400).json({ error: 'Invalid email or password' });
+    }
+
+    // Ensure user has an id field (for old users that might not have it)
+    if (!user.id) {
+      console.warn(`Login: User exists but missing id field. Email: ${email}. Assigning new id...`);
+      user.id = uuidv4();
+      await user.save();
+      console.info(`Login: Assigned id to user. Email: ${email}, id: ${user.id}`);
+    }
+
+    const passwordMatch = await bcrypt.compare(password, user.passwordHash);
+    if (!passwordMatch) {
+      console.warn(`Login: Invalid password for user: ${email}`);
+      return res.status(400).json({ error: 'Invalid email or password' });
+    }
+
+    // Generate JWT token with 7 day expiration
+    const accessToken = jwt.sign(
+      { 
+        id: user.id,
+        email: user.email,
+        userId: user._id.toString() // Include both for compatibility
+      },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    console.info(`Login successful for user: ${email}`);
+    
+    // Return response with accessToken field (frontend expects this)
+    return res.status(200).json({
+      accessToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role
+      }
+    });
+  } catch (err) {
+    console.error('Login error:', err.message);
+    return res.status(500).json({ error: 'Login failed. Please try again.' });
+  }
+});
+
 app.get('/api/auth/session', authMiddleware, async (req, res) => {
   try {
-    const user = await User.findOne({ id: req.user.id }).lean();
-    if (!user) {
-      return res.status(404).json({ error: 'not found' });
+    // Use the user already fetched by authMiddleware (no need to query again)
+    if (!req.user) {
+      return res.status(401).json({ error: 'Not authenticated' });
     }
-    res.json({ user: { id: user.id, email: user.email } });
+    
+    res.json({ 
+      user: { 
+        id: req.user.id, 
+        email: req.user.email,
+        role: req.user.role,
+        isEmailVerified: req.user.isEmailVerified
+      } 
+    });
   } catch (err) {
     console.error('Session endpoint error:', err);
     res.status(500).json({ error: 'Session error' });
@@ -1799,8 +2118,16 @@ app.delete('/api/messages/:id', authMiddleware, async (req, res) => {
       }
     }
 
-    // Notify conversation participants via socket
-    if (message.conversation_id) {
+    // Notify conversation/group participants via socket
+    if (message.group_id) {
+      // Notify group members
+      io.to(`group:${message.group_id}`).emit('message_deleted', {
+        message_id: id,
+        group_id: message.group_id,
+        user_id: req.user.id,
+        timestamp: new Date().toISOString()
+      });
+    } else if (message.conversation_id) {
       io.to(`conversation:${message.conversation_id}`).emit('message_deleted', {
         message_id: id,
         conversation_id: message.conversation_id,
@@ -2014,17 +2341,55 @@ app.get('/api/conversations', authMiddleware, async (req, res) => {
 });
 
 app.get('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
-  const convId = req.params.id;
-  // verify user is a participant of the conversation
-  const conv = await Conversation.findOne({ id: convId }).lean();
-  if (!conv) return res.status(404).json({ error: 'conversation not found' });
-  if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(req.user.id)) return res.status(403).json({ error: 'forbidden' });
-  const msgs = await Message.find({ conversation_id: convId }).sort({ created_at: 1 }).lean();
-  const userIds = msgs.map(m => m.user_id);
-  const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
-  const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
-  const result = msgs.map(m => ({ ...m, profiles: byId[m.user_id] || { username: 'Unknown' } }));
-  res.json({ data: result });
+  try {
+    const convId = req.params.id;
+    const userId = req.user?.id;
+    
+    if (!userId) {
+      return res.status(401).json({ error: 'User ID not found in request' });
+    }
+    
+    if (!convId) {
+      return res.status(400).json({ error: 'Conversation ID required' });
+    }
+
+    // Use helper to find conversation by id or _id
+    const conv = await findConversation(convId, { logError: true });
+    
+    if (!conv) {
+      return res.status(404).json({ error: 'conversation not found' });
+    }
+    
+    // Verify user is a participant
+    if (!Array.isArray(conv.participant_ids)) {
+      console.error('Conversation missing participant_ids:', conv._id);
+      return res.status(500).json({ error: 'Conversation data corrupted' });
+    }
+    
+    if (!conv.participant_ids.includes(userId)) {
+      console.warn('User not participant:', { userId, convId, participants: conv.participant_ids });
+      return res.status(403).json({ error: 'forbidden' });
+    }
+    
+    // Fetch messages
+    const msgs = await Message.find({ conversation_id: convId }).sort({ created_at: 1 }).lean();
+    
+    // Fetch user profiles for message authors
+    const userIds = msgs.map(m => m.user_id).filter(Boolean);
+    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
+    const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
+    
+    // Build result with profile info
+    const result = msgs.map(m => ({ 
+      ...m, 
+      profiles: byId[m.user_id] || { username: 'Unknown' } 
+    }));
+    
+    res.json({ data: result });
+  } catch (err) {
+    console.error('Error fetching conversation messages:', err);
+    res.status(500).json({ error: 'Failed to fetch messages' });
+  }
 });
 
 // Delete all messages in a conversation (authorized participants only)
@@ -2305,6 +2670,43 @@ app.post('/api/analyze/export-pdf', authMiddleware, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ===== SECURITY FIX: Rate Limiting for Group Creation and Management =====
+// MEDIUM: Prevent spam and abuse of group creation
+const groupRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 20, // 20 group operations per hour per user
+  message: 'Too many groups created, please try again after 1 hour',
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Rate limit by user ID instead of IP for authenticated endpoints
+  keyGenerator: (req) => req.user?._id?.toString() || req.ip,
+  skip: (req) => !req.user || req.method === 'GET', // Only apply to authenticated users on write operations
+});
+
+// Lenient rate limiter for group read operations (GET requests)
+const groupReadLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 100, // 100 read operations per minute per user (generous for frequent reads)
+  message: 'Too many group read requests, please try again later',
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || req.ip,
+  skip: (req) => !req.user || req.method !== 'GET', // Only apply to authenticated users on GET requests
+});
+
+const groupCreationRateLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000, // 24 hours
+  max: 50, // Max 50 groups per user per day
+  message: 'You have created too many groups. Please try again tomorrow.',
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || req.ip,
+  skip: (req) => !req.user, // Only apply to authenticated users
+});
+
+// Group management API routes (create groups, manage members, assign roles)
+app.use('/api/groups', authMiddleware, groupReadLimiter, groupRateLimiter, groupsRouter);
 
 // Toxicity alerts API routes (for email notifications and toxic message flagging)
 app.use('/api', toxicityAlertsRouter);
