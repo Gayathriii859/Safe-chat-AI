@@ -24,6 +24,13 @@ class EmailService {
       // Support multiple email providers
       const emailProvider = process.env.EMAIL_PROVIDER || 'gmail';
       
+      // Skip initialization if credentials are not provided
+      if (!process.env.SMTP_HOST && !process.env.SMTP_USER && !process.env.SENDGRID_API_KEY) {
+        logger.warn('Email service configuration not found - email notifications disabled');
+        this.initialized = false;
+        return;
+      }
+      
       if (emailProvider === 'gmail' || emailProvider === 'smtp') {
         this.transporter = nodemailer.createTransport({
           host: process.env.SMTP_HOST,
@@ -48,7 +55,10 @@ class EmailService {
       // Verify connection
       this.transporter.verify((error, success) => {
         if (error) {
-          logger.error('Email service initialization failed', { error: error.message });
+          logger.warn('Email service connection verification failed (non-critical)', { 
+            error: error.message,
+            hint: 'Email notifications will be unavailable until SMTP service is accessible'
+          });
           this.initialized = false;
         } else {
           logger.info('Email service initialized successfully');
@@ -56,7 +66,10 @@ class EmailService {
         }
       });
     } catch (error) {
-      logger.error('Email service setup error', { error: error.message });
+      logger.warn('Email service setup error (non-critical)', { 
+        error: error.message,
+        hint: 'Email notifications will be unavailable'
+      });
       this.initialized = false;
     }
   }
