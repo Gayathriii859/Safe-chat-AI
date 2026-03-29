@@ -6,7 +6,18 @@
 import { errorHandler } from './errorHandler';
 
 export class WebRTCPeerManager {
-  constructor(config = {}) {
+  peerConnection: RTCPeerConnection | null;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  iceCandidateBuffer: RTCIceCandidateInit[];
+  isConnected: boolean;
+  iceServers: RTCIceServer[];
+  config: Record<string, any>;
+  onRemoteStreamCallback: ((stream: MediaStream) => void) | null;
+  onConnectionStateChangeCallback: ((state: RTCPeerConnectionState) => void) | null;
+  onIceCandidateCallback: ((candidate: RTCIceCandidate) => void) | null;
+
+  constructor(config: Record<string, any> = {}) {
     this.peerConnection = null;
     this.localStream = null;
     this.remoteStream = null;
@@ -38,7 +49,8 @@ export class WebRTCPeerManager {
       });
       return this.localStream;
     } catch (error) {
-      errorHandler.error('Failed to get local media stream', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to get local media stream', { error: errorMessage });
       throw error;
     }
   }
@@ -48,7 +60,7 @@ export class WebRTCPeerManager {
    */
   stopLocalStream() {
     if (this.localStream) {
-      this.localStream.getTracks().forEach(track => {
+      this.localStream.getTracks().forEach((track: MediaStreamTrack) => {
         track.stop();
       });
       this.localStream = null;
@@ -60,23 +72,23 @@ export class WebRTCPeerManager {
    */
   createPeerConnection() {
     try {
-      const peerConnectionConfig = {
+      const peerConnectionConfig: RTCConfiguration = {
         iceServers: this.iceServers,
-        bundlePolicy: 'max-bundle',
-        rtcpMuxPolicy: 'require'
+        bundlePolicy: 'max-bundle' as RTCBundlePolicy,
+        rtcpMuxPolicy: 'require' as RTCRtcpMuxPolicy
       };
 
       this.peerConnection = new RTCPeerConnection(peerConnectionConfig);
 
       // Add local stream tracks to peer connection
       if (this.localStream) {
-        this.localStream.getTracks().forEach(track => {
-          this.peerConnection.addTrack(track, this.localStream);
+        this.localStream.getTracks().forEach((track: MediaStreamTrack) => {
+          this.peerConnection!.addTrack(track, this.localStream!);
         });
       }
 
       // Handle remote stream
-      this.peerConnection.ontrack = (event) => {
+      this.peerConnection.ontrack = (event: RTCTrackEvent) => {
         errorHandler.info('Remote track received', { kind: event.track.kind });
         if (!this.remoteStream) {
           this.remoteStream = new MediaStream();
@@ -88,7 +100,7 @@ export class WebRTCPeerManager {
       };
 
       // Handle ICE candidates
-      this.peerConnection.onicecandidate = (event) => {
+      this.peerConnection.onicecandidate = (event: RTCPeerConnectionIceEvent) => {
         if (event.candidate) {
           if (this.onIceCandidateCallback) {
             this.onIceCandidateCallback(event.candidate);
@@ -100,10 +112,10 @@ export class WebRTCPeerManager {
 
       // Handle connection state changes
       this.peerConnection.onconnectionstatechange = () => {
-        const state = this.peerConnection.connectionState;
+        const state = this.peerConnection!.connectionState;
         errorHandler.info('Peer connection state changed', { state });
         
-        this.isConnected = state === 'connected' || state === 'completed';
+        this.isConnected = state === 'connected';
         
         if (this.onConnectionStateChangeCallback) {
           this.onConnectionStateChangeCallback(state);
@@ -116,7 +128,7 @@ export class WebRTCPeerManager {
 
       // Handle ICE connection state
       this.peerConnection.oniceconnectionstatechange = () => {
-        const state = this.peerConnection.iceConnectionState;
+        const state = this.peerConnection!.iceConnectionState;
         errorHandler.debug('ICE connection state changed', { state });
       };
 
@@ -124,7 +136,8 @@ export class WebRTCPeerManager {
       return this.peerConnection;
 
     } catch (error) {
-      errorHandler.error('Failed to create peer connection', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to create peer connection', { error: errorMessage });
       throw error;
     }
   }
@@ -148,7 +161,8 @@ export class WebRTCPeerManager {
       return offer;
 
     } catch (error) {
-      errorHandler.error('Failed to create offer', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to create offer', { error: errorMessage });
       throw error;
     }
   }
@@ -156,7 +170,7 @@ export class WebRTCPeerManager {
   /**
    * Set remote offer and create answer
    */
-  async setRemoteOfferAndCreateAnswer(offer) {
+  async setRemoteOfferAndCreateAnswer(offer: RTCSessionDescriptionInit) {
     try {
       if (!this.peerConnection) {
         throw new Error('Peer connection not initialized');
@@ -174,7 +188,8 @@ export class WebRTCPeerManager {
       return answer;
 
     } catch (error) {
-      errorHandler.error('Failed to set remote offer and create answer', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to set remote offer and create answer', { error: errorMessage });
       throw error;
     }
   }
@@ -182,7 +197,7 @@ export class WebRTCPeerManager {
   /**
    * Set remote answer
    */
-  async setRemoteAnswer(answer) {
+  async setRemoteAnswer(answer: RTCSessionDescriptionInit) {
     try {
       if (!this.peerConnection) {
         throw new Error('Peer connection not initialized');
@@ -192,7 +207,8 @@ export class WebRTCPeerManager {
       errorHandler.info('Remote answer set as remote description');
 
     } catch (error) {
-      errorHandler.error('Failed to set remote answer', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to set remote answer', { error: errorMessage });
       throw error;
     }
   }
@@ -200,7 +216,7 @@ export class WebRTCPeerManager {
   /**
    * Add ICE candidate
    */
-  async addIceCandidate(candidate) {
+  async addIceCandidate(candidate: RTCIceCandidateInit) {
     try {
       if (!this.peerConnection) {
         // Buffer candidate if peer connection not ready
@@ -217,8 +233,9 @@ export class WebRTCPeerManager {
 
     } catch (error) {
       // Ignore duplicate candidates and other non-critical errors
-      if (!error.message.includes('duplicate')) {
-        errorHandler.warn('Error adding ICE candidate', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      if (!errorMessage.includes('duplicate')) {
+        errorHandler.warn('Error adding ICE candidate', { error: errorMessage });
       }
     }
   }
@@ -230,10 +247,13 @@ export class WebRTCPeerManager {
     try {
       while (this.iceCandidateBuffer.length > 0) {
         const candidate = this.iceCandidateBuffer.shift();
-        await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+        if (candidate && this.peerConnection) {
+          await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+        }
       }
     } catch (error) {
-      errorHandler.warn('Error adding buffered candidates', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.warn('Error adding buffered candidates', { error: errorMessage });
     }
   }
 
@@ -266,28 +286,29 @@ export class WebRTCPeerManager {
 
     try {
       const stats = await this.peerConnection.getStats();
-      const statsData = {};
+      const statsData: Record<string, any> = {};
 
       stats.forEach(report => {
         if (report.type === 'inbound-rtp') {
           statsData.inbound = {
-            bytesReceived: report.bytesReceived,
-            packetsReceived: report.packetsReceived,
-            packetsLost: report.packetsLost,
-            jitter: report.jitter ? report.jitter.toFixed(4) : 0
+            bytesReceived: (report as any).bytesReceived,
+            packetsReceived: (report as any).packetsReceived,
+            packetsLost: (report as any).packetsLost,
+            jitter: (report as any).jitter ? ((report as any).jitter as number).toFixed(4) : 0
           };
         } else if (report.type === 'outbound-rtp') {
           statsData.outbound = {
-            bytesSent: report.bytesSent,
-            packetsSent: report.packetsSent,
-            qualityLimitation: report.qualityLimitation
+            bytesSent: (report as any).bytesSent,
+            packetsSent: (report as any).packetsSent,
+            qualityLimitation: (report as any).qualityLimitation
           };
         }
       });
 
       return statsData;
     } catch (error) {
-      errorHandler.error('Failed to get connection stats', { error: error.message });
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      errorHandler.error('Failed to get connection stats', { error: errorMessage });
       return null;
     }
   }
@@ -295,15 +316,15 @@ export class WebRTCPeerManager {
   /**
    * Register callbacks
    */
-  onRemoteStream(callback) {
+  onRemoteStream(callback: (stream: MediaStream) => void) {
     this.onRemoteStreamCallback = callback;
   }
 
-  onConnectionStateChange(callback) {
+  onConnectionStateChange(callback: (state: RTCPeerConnectionState) => void) {
     this.onConnectionStateChangeCallback = callback;
   }
 
-  onIceCandidate(callback) {
+  onIceCandidate(callback: (candidate: RTCIceCandidate) => void) {
     this.onIceCandidateCallback = callback;
   }
 }

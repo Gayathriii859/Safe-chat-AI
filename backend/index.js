@@ -749,10 +749,10 @@ io.use((socket, next) => {
 setupGroupVideoHandlers(io, groupVideoCallService, logger);
 
 // Register 1-to-1 video call handlers
-registerVideoCallHandlers(io);
-
 io.on('connection', (socket) => {
   logger.debug('Socket connected', { socketId: socket.id, userId: socket.userId });
+  
+  registerVideoCallHandlers(io, socket);
 
   // track online counts per user for presence
   if (socket.userId) {

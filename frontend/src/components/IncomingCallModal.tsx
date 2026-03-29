@@ -56,14 +56,14 @@ export const IncomingCallModal: React.FC = () => {
               />
             ) : (
               <div className="avatar-placeholder">
-                {(incomingCall.fromUser?.username?.[0] || 'U').toUpperCase()}
+                {(incomingCall.caller_username?.[0] || 'U').toUpperCase()}
               </div>
             )}
           </div>
 
           {/* Caller Name */}
           <h2 className="caller-name">
-            {incomingCall.fromUser?.username || incomingCall.from}
+            {incomingCall.caller_username || incomingCall.from || 'Unknown Caller'}
           </h2>
 
           {/* Call Type */}

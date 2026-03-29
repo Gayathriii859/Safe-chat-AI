@@ -9,7 +9,10 @@ export interface IncomingCall {
   callId: string;
   caller_id: string;
   caller_username?: string;
+  from: string;
+  fromUser?: { username: string; avatar?: string };
   conversation_id: string;
+  callType: 'audio' | 'video';
   timestamp: number;
 }
 
@@ -17,9 +20,13 @@ export interface ActiveCall {
   callId: string;
   peerId: string;
   peerUsername?: string;
+  peerUser?: { username: string; avatar?: string };
   conversationId: string;
   startedAt: number;
   isInitiator: boolean;
+  localStream?: MediaStream;
+  remoteStream?: MediaStream;
+  status: 'ringing' | 'connecting' | 'connected' | 'ended';
 }
 
 interface VideoCallContextType {
@@ -27,15 +34,19 @@ interface VideoCallContextType {
   incomingCall: IncomingCall | null;
   activeCall: ActiveCall | null;
   callError: string | null;
+  isMuted: boolean;
+  isVideoEnabled: boolean;
   
   // Actions
   setIncomingCall: (call: IncomingCall | null) => void;
   setActiveCall: (call: ActiveCall | null) => void;
   setCallError: (error: string | null) => void;
   initiateCall: (peerId: string, conversationId: string, peerUsername?: string) => Promise<string | void>;
-  acceptCall: (callId: string) => Promise<void>;
-  rejectCall: (callId: string) => Promise<void>;
+  acceptCall: (callId?: string) => Promise<void>;
+  rejectCall: (callId?: string) => Promise<void>;
   endCall: (callId?: string) => Promise<void>;
+  toggleMute: () => void;
+  toggleVideo: () => void;
   
   // Socket events
   registerSocketHandlers: (socket: any) => void;
@@ -52,6 +63,8 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isVideoEnabled, setIsVideoEnabled] = useState(true);
   
   const socketRef = useRef(socket);
   const activeCallIdRef = useRef<string | null>(null);
@@ -68,12 +81,16 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
 
   // Initialize incoming call
   const handleIncomingCall = useCallback(
-    (data: { callId: string; caller_id: string; conversation_id: string }) => {
+    (data: { callId: string; from: string; fromUser?: any; callType: 'audio' | 'video'; conversation_id: string }) => {
       console.log('[VideoCall] Incoming call:', data);
       setIncomingCall({
         callId: data.callId,
-        caller_id: data.caller_id,
+        caller_id: data.from,
+        from: data.from,
+        fromUser: data.fromUser,
+        caller_username: data.fromUser?.username,
         conversation_id: data.conversation_id,
+        callType: data.callType || 'video',
         timestamp: Date.now(),
       });
       setCallError(null);
@@ -94,9 +111,11 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
         callId: data.callId,
         peerId: context.peerId,
         peerUsername: context.peerUsername,
+        peerUser: { username: context.peerUsername || '' },
         conversationId: context.conversationId,
         startedAt: Date.now(),
         isInitiator: true,
+        status: 'ringing',
       });
     }
   }, []);
@@ -106,7 +125,8 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     (data: { callId: string; receiver_id: string; receiver_username?: string }) => {
       console.log('[VideoCall] Call accepted');
       setIncomingCall(null);
-      // The actual active call state will be set when WebRTC connects
+      // Update active call status to connecting
+      setActiveCall(prev => prev ? { ...prev, status: 'connecting' } : null);
     },
     []
   );
@@ -124,6 +144,7 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
   const handleCallConnected = useCallback((data: { callId: string }) => {
     console.log('[VideoCall] Call connected');
     activeCallIdRef.current = data.callId;
+    setActiveCall(prev => prev ? { ...prev, status: 'connected' } : null);
     setIncomingCall(null);
     setCallError(null);
   }, []);
@@ -135,6 +156,8 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     callContextRef.current = null;
     setIncomingCall(null);
     setActiveCall(null);
+    setIsMuted(false);
+    setIsVideoEnabled(true);
   }, []);
 
   // Call error
@@ -221,29 +244,35 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
   );
 
   // Accept a call
-  const acceptCall = useCallback(async (callId: string) => {
+  const acceptCall = useCallback(async (callId?: string) => {
     try {
       setCallError(null);
-      socketRef.current.emit('accept-call', { callId });
+      const id = callId || incomingCall?.callId;
+      if (id) {
+        socketRef.current.emit('accept-call', { callId: id });
+      }
     } catch (err) {
       const error = (err as Error).message;
       setCallError(error);
       throw err;
     }
-  }, []);
+  }, [incomingCall?.callId]);
 
   // Reject a call
-  const rejectCall = useCallback(async (callId: string) => {
+  const rejectCall = useCallback(async (callId?: string) => {
     try {
       setCallError(null);
-      socketRef.current.emit('reject-call', { callId });
+      const id = callId || incomingCall?.callId;
+      if (id) {
+        socketRef.current.emit('reject-call', { callId: id });
+      }
       setIncomingCall(null);
     } catch (err) {
       const error = (err as Error).message;
       setCallError(error);
       throw err;
     }
-  }, []);
+  }, [incomingCall?.callId]);
 
   // End call
   const endCall = useCallback(async (callId?: string) => {
@@ -264,10 +293,32 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     }
   }, []);
 
+  // Toggle mute
+  const toggleMute = useCallback(() => {
+    setIsMuted(prev => !prev);
+    if (activeCall?.localStream) {
+      activeCall.localStream.getAudioTracks().forEach(track => {
+        track.enabled = isMuted; // Toggle enabled state
+      });
+    }
+  }, [activeCall?.localStream, isMuted]);
+
+  // Toggle video
+  const toggleVideo = useCallback(() => {
+    setIsVideoEnabled(prev => !prev);
+    if (activeCall?.localStream) {
+      activeCall.localStream.getVideoTracks().forEach(track => {
+        track.enabled = isVideoEnabled; // Toggle enabled state
+      });
+    }
+  }, [activeCall?.localStream, isVideoEnabled]);
+
   const value: VideoCallContextType = {
     incomingCall,
     activeCall,
     callError,
+    isMuted,
+    isVideoEnabled,
     setIncomingCall,
     setActiveCall,
     setCallError,
@@ -275,6 +326,8 @@ export const VideoCallProvider: React.FC<VideoCallProviderProps> = ({ children, 
     acceptCall,
     rejectCall,
     endCall,
+    toggleMute,
+    toggleVideo,
     registerSocketHandlers,
   };
 
