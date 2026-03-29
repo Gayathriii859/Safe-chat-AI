@@ -771,6 +771,10 @@ router.get('/:groupId', verifyGroupMembership, async (req, res) => {
     );
   }
 });
+
+/**
+ * ========================
+ * GROUP UPDATES
  * ========================
  */
 
