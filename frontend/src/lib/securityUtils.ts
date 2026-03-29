@@ -263,10 +263,16 @@ export const deleteMessage = async (messageId: string): Promise<{ ok: boolean; m
       method: 'DELETE',
     });
 
-    return { ok: true, message_id: messageId };
+    // Backend returns { ok: true, message_id, success: true } on successful deletion
+    if (response?.ok || response?.success) {
+      return { ok: true, message_id: messageId };
+    }
+
+    return { ok: false, error: response?.error || 'Failed to delete message' };
   } catch (error: any) {
-    console.error('Delete message error:', error);
-    return { ok: false, error: error?.message || 'Failed to delete message' };
+    // Silent error - don't log to console, just return error object
+    const errorMessage = error?.message || error?.toString() || 'Failed to delete message';
+    return { ok: false, error: errorMessage };
   }
 };
 

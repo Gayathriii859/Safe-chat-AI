@@ -37,17 +37,18 @@ const Dashboard = () => {
   const [error, setError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const { user, signOut } = useAuth();
+  const { user, signOut, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;
     }
     initDashboard();
-  }, [user, navigate]);
+  }, [user, authLoading, navigate]);
 
   const initDashboard = async () => {
     setLoading(true);

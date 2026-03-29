@@ -17,6 +17,7 @@ import { analyzeMessage } from '../lib/ml-analyzer';
 import { profileSearchCache, normalizeSearchQuery } from '../lib/searchCache';
 import { deleteMessage, downloadFile, getFileNameFromUrl } from '../lib/securityUtils';
 import { useMessageActions } from '../hooks/useMessageActions';
+import { errorHandler } from '../lib/errorHandler';
 import nacl from 'tweetnacl';
 import { decodeBase64 } from 'tweetnacl-util';
 import { useAuth } from '../hooks/useAuth';
@@ -96,6 +97,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
   const { conversationId, groupId } = useParams<{ conversationId?: string; groupId?: string }>();
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const messageGroups = useMessageGroups(messages);
   const [loadingMessages, setLoadingMessages] = useState<boolean>(true);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [groups, setGroups] = useState<any[]>([]); // User's groups - displayed in sidebar
@@ -892,7 +894,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
   // Initialize component
   useEffect(() => {
-    if (!user && !session?.token) {
+    if (!authLoading && !user && !session?.token) {
       navigate('/auth');
       return;
     }
@@ -999,7 +1001,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         });
 
         socketRef.current.on('connect_error', (error: any) => {
-          console.error('Socket connection error:', error);
+          errorHandler.error('Socket connection error', { 
+            error: error?.message || String(error),
+            attemptNumber: reconnectAttempts.current + 1
+          });
           reconnectAttempts.current++;
           setConnectionError(`Connection error (attempt ${reconnectAttempts.current})`);
           
@@ -1009,10 +1014,12 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         });
 
         socketRef.current.on('error', (error: any) => {
-          console.error('Socket error:', error);
+          errorHandler.error('Socket error occurred', { 
+            error: error?.error || error?.message || String(error)
+          });
           toast({ 
             title: 'Error', 
-            description: error.error || error.message || 'Socket error occurred',
+            description: error?.error || error?.message || 'Socket error occurred',
             variant: 'destructive'
           });
         });
@@ -1024,7 +1031,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
               socketRef.current.emit('ping');
             }
           } catch (err) {
-            console.error('Ping error:', err);
+            errorHandler.error('Ping emit error', { error: String(err) });
           }
         }, 30000);
 
@@ -1032,7 +1039,6 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           // Pong received
         });
 
-        // Handle incoming messages
         socketRef.current.on('message', (raw: any) => {
           const msg = decryptIncoming(raw);
           
@@ -1367,7 +1373,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         });
 
       } catch (err) {
-        console.error('Socket.io setup error:', err);
+        errorHandler.error('Socket.IO setup error', { error: String(err) });
       }
     })();
 
@@ -1384,9 +1390,15 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         try {
           // Stop typing before disconnect
           handleTypingStop();
-          socketRef.current.disconnect();
+          
+          // Only disconnect if socket is connected or attempting to connect
+          // Avoid disconnecting a socket that's still in the connection phase
+          // to prevent "WebSocket is closed before the connection is established" warnings
+          if (socketRef.current.connected || socketRef.current.io?.engine?.readyState === 'opening') {
+            socketRef.current.disconnect();
+          }
         } catch (e) {
-          console.error('Socket disconnect error:', e);
+          // Silently handle disconnect errors - don't log connection cleanup issues
         }
         socketRef.current = null;
       }
@@ -2758,78 +2770,75 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     )}
                   </Card>
                 ) : (
-                  (() => {
-                    const messageGroups = useMessageGroups(messages);
-                    return messageGroups.map((group, idx) => (
-                      <MessageGroup
-                        key={`group-${group[0].id}`}
-                        messages={group}
-                        currentUserId={user?.id || ''}
-                        onDelete={async (messageId) => {
-                          try {
-                            const result = await deleteMessage(messageId);
-                            if (result.ok) {
-                              setMessages((cur) => cur.filter((m) => m.id !== messageId));
-                              try {
-                                await window.storage.removeMessage(messageId);
-                              } catch (e) {
-                                // Ignore storage error
-                              }
-                              toast({ title: 'Deleted', description: 'Message deleted successfully' });
-                            } else {
-                              toast({ 
-                                title: 'Error', 
-                                description: result.error || 'Could not delete message',
-                                variant: 'destructive'
-                              });
+                  messageGroups.map((group, idx) => (
+                    <MessageGroup
+                      key={`group-${group[0].id}`}
+                      messages={group}
+                      currentUserId={user?.id || ''}
+                      onDelete={async (messageId) => {
+                        try {
+                          const result = await deleteMessage(messageId);
+                          if (result.ok) {
+                            setMessages((cur) => cur.filter((m) => m.id !== messageId));
+                            try {
+                              await window.storage.removeMessage(messageId);
+                            } catch (e) {
+                              // Ignore storage error
                             }
-                          } catch (err) {
-                            console.error('Delete error', err);
+                            toast({ title: 'Deleted', description: 'Message deleted successfully' });
+                          } else {
                             toast({ 
                               title: 'Error', 
-                              description: 'Could not delete message',
+                              description: result.error || 'Could not delete message',
                               variant: 'destructive'
                             });
                           }
-                        }}
-                        onFlag={async (messageId, reason) => {
-                          try {
-                            const token = await window.storage.getItem('token');
-                            const res = await fetch(`${BACKEND_URL}/api/messages/${messageId}/flag`, {
-                              method: 'POST',
-                              headers: {
-                                'Content-Type': 'application/json',
-                                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                              },
-                              body: JSON.stringify({ reason: reason || 'user_report' }),
-                            });
-                            if (res.ok) {
-                              const json = await res.json();
-                              toast({ title: 'Flagged', description: 'Message sent to moderation' });
-                              setMessages((cur) => cur.map((m) => (m.id === messageId ? {
-                                ...m,
-                                ...(json?.data || {}),
-                                flagged: true,
-                                is_flagged: true,
-                                moderation_status: 'flagged',
-                                review_status: 'pending_review',
-                                user_reports: (m.user_reports || 0) + 1,
-                              } : m)));
-                            } else {
-                              toast({ title: 'Error', description: 'Could not flag message' });
-                            }
-                          } catch (err) {
-                            console.error('Flag error', err);
+                        } catch (err) {
+                          console.error('Delete error', err);
+                          toast({ 
+                            title: 'Error', 
+                            description: 'Could not delete message',
+                            variant: 'destructive'
+                          });
+                        }
+                      }}
+                      onFlag={async (messageId, reason) => {
+                        try {
+                          const token = await window.storage.getItem('token');
+                          const res = await fetch(`${BACKEND_URL}/api/messages/${messageId}/flag`, {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                            },
+                            body: JSON.stringify({ reason: reason || 'user_report' }),
+                          });
+                          if (res.ok) {
+                            const json = await res.json();
+                            toast({ title: 'Flagged', description: 'Message sent to moderation' });
+                            setMessages((cur) => cur.map((m) => (m.id === messageId ? {
+                              ...m,
+                              ...(json?.data || {}),
+                              flagged: true,
+                              is_flagged: true,
+                              moderation_status: 'flagged',
+                              review_status: 'pending_review',
+                              user_reports: (m.user_reports || 0) + 1,
+                            } : m)));
+                          } else {
                             toast({ title: 'Error', description: 'Could not flag message' });
                           }
-                        }}
-                        onDownload={(url, filename) => {
-                          downloadFile(url, filename);
-                        }}
-                        previousSenderId={idx > 0 ? messageGroups[idx - 1][0].user_id : undefined}
-                      />
-                    ));
-                  })()
+                        } catch (err) {
+                          console.error('Flag error', err);
+                          toast({ title: 'Error', description: 'Could not flag message' });
+                        }
+                      }}
+                      onDownload={(url, filename) => {
+                        downloadFile(url, filename);
+                      }}
+                      previousSenderId={idx > 0 ? messageGroups[idx - 1][0].user_id : undefined}
+                    />
+                  ))
                 )}
                 {isAnalyzing && (
                   <Card className="p-4 bg-card/50 border-dashed animate-pulse">

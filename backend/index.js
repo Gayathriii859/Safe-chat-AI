@@ -2016,7 +2016,11 @@ app.delete('/api/messages/:id', authMiddleware, async (req, res) => {
     }
 
     // Delete the message
-    await Message.deleteOne({ id });
+    const deleteResult = await Message.deleteOne({ id });
+
+    if (deleteResult.deletedCount === 0) {
+      return res.status(500).json({ error: 'Failed to delete message from database' });
+    }
 
     // If message has a file_url, delete the file from server uploads
     if (message.file_url && message.file_url.includes('/uploads/')) {
@@ -2025,42 +2029,50 @@ app.delete('/api/messages/:id', authMiddleware, async (req, res) => {
         const filePath = path.join(__dirname, 'uploads', filename);
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
+          logger.info('Message file deleted', { filename, messageId: id });
         }
       } catch (e) {
-        // Ignore file deletion errors
-        console.debug('File deletion failed:', e);
+        logger.warn('File deletion failed but message deleted', { error: e.message, messageId: id });
       }
     }
 
-    // Notify conversation/group participants via socket
+    // Prepare deletion notification
+    const deletionEvent = {
+      message_id: id,
+      user_id: req.user.id,
+      timestamp: new Date().toISOString(),
+      type: 'message_deleted'
+    };
+
+    // Notify all relevant participants via socket
     if (message.group_id) {
-      // Notify group members
+      // Notify all group members
       io.to(`group:${message.group_id}`).emit('message_deleted', {
-        message_id: id,
-        group_id: message.group_id,
-        user_id: req.user.id,
-        timestamp: new Date().toISOString()
+        ...deletionEvent,
+        group_id: message.group_id
       });
+      logger.info('Message deleted from group', { groupId: message.group_id, messageId: id, userId: req.user?.id });
     } else if (message.conversation_id) {
+      // Notify all conversation participants
       io.to(`conversation:${message.conversation_id}`).emit('message_deleted', {
-        message_id: id,
-        conversation_id: message.conversation_id,
-        user_id: req.user.id,
-        timestamp: new Date().toISOString()
+        ...deletionEvent,
+        conversation_id: message.conversation_id
       });
+      logger.info('Message deleted from conversation', { conversationId: message.conversation_id, messageId: id, userId: req.user?.id });
     } else if (message.recipient_id) {
-      // Direct message - notify recipient
+      // Direct/private message - notify both sender and recipient
       io.to(`user:${message.recipient_id}`).emit('message_deleted', {
-        message_id: id,
-        user_id: req.user.id,
-        timestamp: new Date().toISOString()
+        ...deletionEvent,
+        recipient_id: message.recipient_id
       });
+      io.to(`user:${req.user.id}`).emit('message_deleted', deletionEvent);
+      logger.info('Direct message deleted', { senderId: req.user?.id, recipientId: message.recipient_id, messageId: id });
     }
 
-    res.json({ ok: true, message_id: id });
+    res.json({ ok: true, message_id: id, success: true });
   } catch (err) {
-    logger.error('Delete message error', { error: err.message, userId: req.user?.id, messageId: id });
-    res.status(500).json({ error: 'Failed to delete message' });
+    logger.error('Delete message error', { error: err.message, userId: req.user?.id, messageId: req.params.id, stack: err.stack });
+    res.status(500).json({ error: 'Failed to delete message', details: err.message });
   }
 });
 
@@ -2327,7 +2339,7 @@ app.delete('/api/conversations/:id/messages', authMiddleware, async (req, res) =
         io.to(`user:${pid}`).emit('conversation_cleared', { conversation_id: convId });
       }
     } catch (e) {
-      console.debug('broadcast conversation_cleared failed', e);
+      logger.debug('Broadcast conversation_cleared event failed', { error: e.message });
     }
 
     res.json({ ok: true });

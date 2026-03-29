@@ -20,7 +20,7 @@ interface Group {
 }
 
 export default function GroupsPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,13 +88,14 @@ export default function GroupsPage() {
   }, [navigate]);
 
   useEffect(() => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;
     }
 
     fetchUserGroups();
-  }, [user, navigate]);
+  }, [user, authLoading, navigate]);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">

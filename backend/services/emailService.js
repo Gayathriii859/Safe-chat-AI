@@ -108,7 +108,7 @@ class EmailService {
     } = params;
 
     if (!this.initialized) {
-      console.warn('Email service not initialized, notification not sent');
+      logger.warn('Email service not initialized, notification not sent');
       return false;
     }
 
@@ -164,7 +164,7 @@ class EmailService {
     } = params;
 
     if (!this.initialized) {
-      console.warn('Email service not initialized, notification not sent');
+      logger.warn('Email service not initialized for admin notification');
       return false;
     }
 

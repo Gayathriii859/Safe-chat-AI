@@ -18,7 +18,7 @@ interface UserWithRole {
 }
 
 const AdminPanel = () => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [users, setUsers] = useState<UserWithRole[]>([]);
@@ -33,9 +33,10 @@ const AdminPanel = () => {
 
   useEffect(() => {
     checkAdminStatus();
-  }, [user]);
+  }, [user, authLoading]);
 
   const checkAdminStatus = async () => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;

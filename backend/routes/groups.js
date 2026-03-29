@@ -220,24 +220,57 @@ router.get('/search', async (req, res) => {
 });
 
 /**
- * GET /groups/:groupId
- * Get group details (requires membership)
+ * GET /groups/user/my-groups
+ * Get all groups the authenticated user belongs to
  * 
- * Response: { success: true, data: { group with memberCount and members } }
+ * Response: { success: true, data: { groups: [...] } }
  */
-router.get('/:groupId', verifyGroupMembership, async (req, res) => {
+router.get('/user/my-groups', async (req, res) => {
   try {
-    const groupId = req.params.groupId;
-    const result = await groupManagementService.getGroupDetails(groupId);
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json(
+        formatErrorResponse('UNAUTHORIZED', 'Authentication required')
+      );
+    }
+
+    const result = await groupManagementService.getUserGroups(userId);
 
     return res.status(200).json(
-      formatSuccessResponse(result, 'Group details retrieved successfully')
+      formatSuccessResponse(result, 'User groups retrieved successfully')
     );
   } catch (error) {
-    console.error('[Groups] Error in GET /groups/:groupId:', error);
+    console.error('[Groups] Error in GET /my-groups:', error);
     
-    return res.status(404).json(
-      formatErrorResponse('GROUP_NOT_FOUND', 'Failed to retrieve group details')
+    return res.status(500).json(
+      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve your groups')
+    );
+  }
+});
+
+/**
+ * GET /groups
+ * List all active groups (paginated)
+ * Query params: ?page=1&limit=10
+ * 
+ * Response: { success: true, data: { groups, pagination } }
+ */
+router.get('/', async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 10));
+
+    const result = await groupManagementService.listAllGroups(page, limit);
+
+    return res.status(200).json(
+      formatSuccessResponse(result, 'Groups retrieved successfully')
+    );
+  } catch (error) {
+    console.error('[Groups] Error in GET /:', error);
+    
+    return res.status(500).json(
+      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve groups')
     );
   }
 });
@@ -637,64 +670,107 @@ router.get('/:groupId/members', verifyGroupMembership, async (req, res) => {
 });
 
 /**
- * GET /groups/user/my-groups
- * Get all groups the authenticated user belongs to
- * 
- * Response: { success: true, data: { groups: [...] } }
- */
-router.get('/user/my-groups', async (req, res) => {
-  try {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      return res.status(401).json(
-        formatErrorResponse('UNAUTHORIZED', 'Authentication required')
-      );
-    }
-
-    const result = await groupManagementService.getUserGroups(userId);
-
-    return res.status(200).json(
-      formatSuccessResponse(result, 'User groups retrieved successfully')
-    );
-  } catch (error) {
-    console.error('[Groups] Error in GET /my-groups:', error);
-    
-    return res.status(500).json(
-      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve your groups')
-    );
-  }
-});
-
-/**
- * GET /groups
- * List all active groups (paginated)
- * Query params: ?page=1&limit=10
- * 
- * Response: { success: true, data: { groups, pagination } }
- */
-router.get('/', async (req, res) => {
-  try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 10));
-
-    const result = await groupManagementService.listAllGroups(page, limit);
-
-    return res.status(200).json(
-      formatSuccessResponse(result, 'Groups retrieved successfully')
-    );
-  } catch (error) {
-    console.error('[Groups] Error in GET /:', error);
-    
-    return res.status(500).json(
-      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve groups')
-    );
-  }
-});
-
-/**
  * ========================
  * GROUP UPDATES
+ * ========================
+ */
+
+/**
+ * GET /groups/:groupId/members
+ * Get all members of the group (requires membership)
+ * 
+ * Response: { success: true, data: { members: [...] } }
+ */
+router.get('/:groupId/members', verifyGroupMembership, async (req, res) => {
+  try {
+    const result = await groupManagementService.getGroupMembers(req.params.groupId);
+
+    return res.status(200).json(
+      formatSuccessResponse(result, 'Group members retrieved successfully')
+    );
+  } catch (error) {
+    console.error('[Groups] Error in GET /members:', error);
+    
+    return res.status(404).json(
+      formatErrorResponse('GROUP_NOT_FOUND', 'Failed to retrieve group members')
+    );
+  }
+});
+
+/**
+ * GET /groups/:groupId/messages
+ * Get messages for a group (paginated)
+ * Requires group membership
+ * 
+ * Query params: ?page=1&limit=50
+ * Response: { success: true, data: { messages, pagination } }
+ */
+router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
+  try {
+    const groupId = req.params.groupId;
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+    const skip = (page - 1) * limit;
+
+    // Fetch messages
+    const messages = await Message.find({ group_id: groupId })
+      .sort({ created_at: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    const total = await Message.countDocuments({ group_id: groupId });
+
+    // Fetch user profiles for message authors
+    const userIds = messages.map(m => m.user_id).filter(Boolean);
+    const Profile = require('../models/profile');
+    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
+    const profilesById = Object.fromEntries(profiles.map(p => [p.user_id, p]));
+
+    // Add profile data to messages
+    const messagesWithProfiles = messages.reverse().map(m => ({
+      ...m,
+      profiles: profilesById[m.user_id] || { username: 'Unknown' }
+    }));
+
+    return res.status(200).json(
+      formatSuccessResponse(
+        { messages: messagesWithProfiles, pagination: { page, limit, total } },
+        'Messages retrieved successfully'
+      )
+    );
+  } catch (error) {
+    console.error('[Groups] Error in GET /messages:', error);
+    
+    return res.status(404).json(
+      formatErrorResponse('GROUP_NOT_FOUND', 'Failed to retrieve group messages')
+    );
+  }
+});
+
+/**
+ * GET /groups/:groupId
+ * Get group details (requires membership)
+ * NOTE: This route must come AFTER all /:groupId/* routes to work properly
+ * 
+ * Response: { success: true, data: { group with memberCount and members } }
+ */
+router.get('/:groupId', verifyGroupMembership, async (req, res) => {
+  try {
+    const groupId = req.params.groupId;
+    const result = await groupManagementService.getGroupDetails(groupId);
+
+    return res.status(200).json(
+      formatSuccessResponse(result, 'Group details retrieved successfully')
+    );
+  } catch (error) {
+    console.error('[Groups] Error in GET /groups/:groupId:', error);
+    
+    return res.status(404).json(
+      formatErrorResponse('GROUP_NOT_FOUND', 'Failed to retrieve group details')
+    );
+  }
+});
  * ========================
  */
 
@@ -807,70 +883,6 @@ router.delete('/:groupId',
     }
   }
 );
-
-/**
- * ========================
- * GROUP MESSAGES
- * ========================
- */
-
-/**
- * GET /groups/:groupId/messages
- * Get messages for a group (paginated)
- * Requires group membership
- * 
- * Query params: ?page=1&limit=50
- * Response: { success: true, data: { messages, pagination } }
- */
-router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
-  try {
-    const groupId = req.params.groupId;
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
-    const skip = (page - 1) * limit;
-
-    // Fetch messages
-    const messages = await Message.find({ group_id: groupId })
-      .sort({ created_at: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
-
-    const total = await Message.countDocuments({ group_id: groupId });
-
-    // Fetch user profiles for message authors
-    const userIds = messages.map(m => m.user_id).filter(Boolean);
-    const Profile = require('../models/profile');
-    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
-    const profilesById = Object.fromEntries(profiles.map(p => [p.user_id, p]));
-
-    // Add profile data to messages
-    const messagesWithProfiles = messages.reverse().map(m => ({
-      ...m,
-      profiles: profilesById[m.user_id] || { username: 'Unknown' }
-    }));
-
-    return res.status(200).json(
-      formatSuccessResponse(
-        {
-          messages: messagesWithProfiles,
-          pagination: {
-            page,
-            limit,
-            total,
-            pages: Math.ceil(total / limit),
-          },
-        },
-        'Group messages retrieved successfully'
-      )
-    );
-  } catch (error) {
-    console.error('[Groups] Error in GET /messages:', error);
-    return res.status(500).json(
-      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve group messages')
-    );
-  }
-});
 
 /**
  * ========================

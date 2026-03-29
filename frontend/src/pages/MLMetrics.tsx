@@ -44,17 +44,18 @@ const MLMetrics = () => {
   const [error, setError] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [activeTab, setActiveTab] = useState<string>('overview');
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;
     }
     fetchMetrics();
-  }, [user, navigate]);
+  }, [user, authLoading, navigate]);
 
   const fetchMetrics = async () => {
     setLoading(true);

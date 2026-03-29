@@ -1,5 +1,6 @@
 const { verifyToken } = require('./auth');
 const User = require('../models/user');
+const logger = require('../utils/logger');
 
 /**
  * Socket.IO Authentication Middleware
@@ -28,11 +29,11 @@ const socketAuthMiddleware = async (socket, next) => {
     socket.userRole = user.role;
 
     // Log connection
-    console.log(`[Socket] User connected: ${user.email} (${socket.id})`);
+    logger.info('Socket user connected', { email: user.email, socketId: socket.id });
 
     next();
   } catch (error) {
-    console.error('Socket auth error:', error);
+    logger.error('Socket auth error', { error: error.message });
     next(new Error('Authentication failed'));
   }
 };
@@ -157,17 +158,17 @@ const handleSocketSecurity = (io, socket) => {
 
   // Handle disconnection
   socket.on('disconnect', () => {
-    console.log(`[Socket] User disconnected: ${socket.userEmail} (${socket.id})`);
+    logger.info('Socket user disconnected', { email: socket.userEmail, socketId: socket.id });
   });
 
   // Handle reconnection
   socket.on('reconnect', () => {
-    console.log(`[Socket] User reconnected: ${socket.userEmail} (${socket.id})`);
+    logger.info('Socket user reconnected', { email: socket.userEmail, socketId: socket.id });
   });
 
   // Handle errors
   socket.on('error', (error) => {
-    console.error(`[Socket Error] User: ${socket.userEmail} | Error: ${error}`);
+    logger.error('Socket error', { email: socket.userEmail, error: error.toString() });
   });
 };
 

@@ -6,6 +6,7 @@ import { createBrowserRouter, RouterProvider, Outlet } from "react-router-dom";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
 import { ThemeProvider } from "./hooks/useTheme";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { errorHandler } from "./lib/errorHandler";
 import { useState, useEffect, useRef } from "react";
 import Landing from "./pages/Landing";
 import Chat from "./pages/Chat";
@@ -36,9 +37,9 @@ function VideoCallPageWrapper() {
 
     const initSocket = async () => {
       try {
-        const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+        const token = await window.storage.getItem('token');
         if (!token) {
-          console.error('[VideoCall] No auth token found');
+          errorHandler.debug('VideoCall - No auth token found');
           return;
         }
 
@@ -64,7 +65,7 @@ function VideoCallPageWrapper() {
 
         socketRef.current.on('connect', () => {
           setSocket(socketRef.current);
-          console.log('[VideoCall] Socket connected');
+          errorHandler.debug('VideoCall - Socket connected');
         });
 
         socketRef.current.on('disconnect', () => {
@@ -72,10 +73,10 @@ function VideoCallPageWrapper() {
         });
 
         socketRef.current.on('connect_error', (error: any) => {
-          console.error('[VideoCall] Socket connection error:', error);
+          errorHandler.error('VideoCall socket connection error', { error: error.message });
         });
       } catch (error) {
-        console.error('[VideoCall] Failed to initialize socket:', error);
+        errorHandler.error('VideoCall failed to initialize socket', { error: (error as any)?.message });
       }
     };
 

@@ -25,7 +25,7 @@ interface Message {
 }
 
 const ModeratorPanel = () => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -39,9 +39,10 @@ const ModeratorPanel = () => {
 
   useEffect(() => {
     checkModeratorStatus();
-  }, [user]);
+  }, [user, authLoading]);
 
   const checkModeratorStatus = async () => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;

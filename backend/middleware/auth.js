@@ -181,7 +181,7 @@ const optionalAuth = async (req, res, next) => {
     
     next();
   } catch (error) {
-    console.error('Optional auth error:', error);
+    // Silent fail - optional auth errors don't need logging
     next(); // Continue without user
   }
 };

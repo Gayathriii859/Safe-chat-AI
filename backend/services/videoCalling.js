@@ -5,6 +5,7 @@
  */
 
 const { v4: uuidv4 } = require('uuid');
+const logger = require('../utils/logger');
 
 class VideoCallingService {
   constructor() {
@@ -108,7 +109,7 @@ class VideoCallingService {
       }
     }, this.CALL_TIMEOUT);
 
-    console.log(`[VideoCall] Call created: ${callId} (${callerId} -> ${receiverId})`);
+    logger.info('Call created', { callId, callerId, receiverId });
 
     return { callId };
   }
@@ -148,7 +149,7 @@ class VideoCallingService {
       role: 'receiver',
     });
 
-    console.log(`[VideoCall] Call accepted: ${callId}`);
+    logger.info('Call accepted', { callId });
 
     return { success: true, call };
   }
@@ -188,7 +189,7 @@ class VideoCallingService {
     const call = this.activeCalls.get(callId);
 
     if (!call) {
-      console.warn(`[VideoCall] Call not found for ending: ${callId}`);
+      logger.warn('Call not found for ending', { callId });
       return null;
     }
 
@@ -213,7 +214,7 @@ class VideoCallingService {
     // Clean up ICE candidates
     this.iceCandidates.delete(callId);
 
-    console.log(`[VideoCall] Call ended: ${callId} (reason: ${reason}, duration: ${call.duration}s)`);
+    logger.info('Call ended', { callId, reason, durationSeconds: call.duration });
 
     return call;
   }

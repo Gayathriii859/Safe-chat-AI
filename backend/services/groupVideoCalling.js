@@ -13,6 +13,7 @@
 
 const { v4: uuidv4 } = require('uuid');
 const EventEmitter = require('events');
+const logger = require('../utils/logger');
 
 class GroupVideoCallingService extends EventEmitter {
   constructor() {
@@ -95,7 +96,7 @@ class GroupVideoCallingService extends EventEmitter {
     this.rooms.set(roomId, room);
     this.iceCandidatesQueue.set(roomId, {});
     
-    console.log(`[GroupVideo] Room created: ${roomId} (${roomName})`);
+    logger.info('Room created', { roomId, roomName });
     
     // Clear existing cleanup timer if any
     if (this.cleanupTimers.has(roomId)) {
@@ -127,7 +128,7 @@ class GroupVideoCallingService extends EventEmitter {
         this.cleanupTimers.delete(roomId);
       }
       
-      console.log(`[GroupVideo] Room deleted: ${roomId}`);
+      logger.info('Room deleted', { roomId });
       return true;
     }
     return false;
@@ -193,7 +194,7 @@ class GroupVideoCallingService extends EventEmitter {
       this.cleanupTimers.delete(roomId);
     }
 
-    console.log(`[GroupVideo] User ${displayName} joined ${roomId} (Total: ${room.participants.size})`);
+    logger.info('User joined room', { userId, displayName, roomId, participantCount: room.participants.size });
 
     return {
       success: true,
@@ -226,7 +227,7 @@ class GroupVideoCallingService extends EventEmitter {
       delete this.iceCandidatesQueue.get(roomId)[userId];
     }
 
-    console.log(`[GroupVideo] User ${userId} left ${roomId} (Remaining: ${room.participants.size})`);
+    logger.info('User left room', { userId, roomId, remainingParticipants: room.participants.size });
 
     // If room is empty, schedule cleanup
     if (room.participants.size === 0) {
@@ -299,7 +300,7 @@ class GroupVideoCallingService extends EventEmitter {
 
     this.peerCache.get(fromUserId)[toUserId].offer = offer;
 
-    console.log(`[GroupVideo] Offer stored: ${fromUserId} -> ${toUserId}`);
+    logger.debug('Offer stored', { fromUserId, toUserId });
 
     return {
       success: true,
@@ -321,7 +322,7 @@ class GroupVideoCallingService extends EventEmitter {
 
     this.peerCache.get(fromUserId)[toUserId].answer = answer;
 
-    console.log(`[GroupVideo] Answer stored: ${fromUserId} -> ${toUserId}`);
+    logger.debug('Answer stored', { fromUserId, toUserId });
 
     return {
       success: true,
@@ -381,7 +382,7 @@ class GroupVideoCallingService extends EventEmitter {
 
     this.userSessions.get(userId).isScreenSharing = isSharing;
 
-    console.log(`[GroupVideo] Screen sharing ${isSharing ? 'enabled' : 'disabled'} for ${userId}`);
+    logger.debug('Screen sharing toggled', { userId, isScreenSharing: isSharing });
 
     return true;
   }

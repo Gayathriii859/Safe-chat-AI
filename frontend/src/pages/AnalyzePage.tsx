@@ -49,17 +49,17 @@ const AnalyzePage = () => {
   const [history, setHistory] = useState<AnalysisResult[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!user) {
+    if (!authLoading && !user) {
       navigate('/auth');
       return;
     }
     fetchHistory();
-  }, [user, navigate]);
+  }, [user, authLoading, navigate]);
 
   const fetchHistory = async () => {
     try {

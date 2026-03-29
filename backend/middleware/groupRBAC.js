@@ -1,5 +1,6 @@
 const Group = require('../models/group');
 const { GroupMembers, ROLES } = require('../models/groupMembers');
+const logger = require('../utils/logger');
 
 /**
  * =====================================================================
@@ -87,7 +88,7 @@ const verifyGroupMembership = async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error('[GroupRBAC] Error in verifyGroupMembership:', error);
+    logger.error('Error in verifyGroupMembership', { error: error.message, userId: req.user?.id });
     res.status(500).json({
       success: false,
       error: 'INTERNAL_ERROR',
@@ -276,7 +277,7 @@ const verifyTargetUserExists = async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error('[GroupRBAC] Error in verifyTargetUserExists:', error);
+    logger.error('Error in verifyTargetUserExists', { error: error.message, userId: req.user?.id });
     res.status(500).json({
       success: false,
       error: 'INTERNAL_ERROR',
@@ -313,7 +314,7 @@ const logGroupAccess = (req, res, next) => {
 
     // Only log successful operations for now
     if (data?.success) {
-      console.log('[GroupAccess]', logData);
+      logger.info('Group access successful', logData);
     }
 
     return originalJson.call(this, data);

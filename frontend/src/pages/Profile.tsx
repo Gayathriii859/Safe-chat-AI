@@ -11,7 +11,7 @@ import nacl from 'tweetnacl';
 import { encodeBase64, decodeBase64 } from 'tweetnacl-util';
 
 const Profile = () => {
-  const { user, signOut, updateUser } = useAuth();
+  const { user, signOut, updateUser, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
   
@@ -88,6 +88,7 @@ const Profile = () => {
   }, [user]);
 
   useEffect(() => {
+    if (authLoading) return; // Still loading auth
     if (!user) {
       navigate('/auth');
       return;
@@ -104,7 +105,7 @@ const Profile = () => {
         console.debug('could not read e2ee_secret', e);
       }
     })();
-  }, [user, navigate, fetchProfileData, fetchMessageStats]);
+  }, [user, authLoading, navigate, fetchProfileData, fetchMessageStats]);
 
   const handleUpdateProfile = async () => {
     if (!user || !username.trim()) return;

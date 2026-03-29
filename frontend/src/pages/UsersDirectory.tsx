@@ -20,7 +20,7 @@ interface User {
 }
 
 export default function UsersDirectory() {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
@@ -58,12 +58,13 @@ export default function UsersDirectory() {
   }, [currentUser?.id]);
 
   useEffect(() => {
+    if (authLoading) return; // Still loading auth
     if (!currentUser) {
       navigate('/auth');
       return;
     }
     fetchUsers();
-  }, [currentUser, navigate, fetchUsers]);
+  }, [currentUser, authLoading, navigate, fetchUsers]);
 
   const handleSearch = useCallback(
     (value: string) => {
