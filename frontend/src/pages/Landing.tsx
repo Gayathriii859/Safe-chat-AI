@@ -26,9 +26,6 @@ const Landing = () => {
                   <Button variant="ghost" size="sm" className="font-semibold text-slate-600 hover:text-primary transition-colors">Chat</Button>
                 </Link>
                 <div className="hidden md:flex items-center gap-2">
-                  <Link to="/dashboard">
-                    <Button variant="ghost" size="sm" className="font-semibold text-slate-600 hover:text-primary transition-colors">Dashboard</Button>
-                  </Link>
                 </div>
                 <Link to="/profile" className="flex items-center gap-2 ml-2 bg-slate-100 dark:bg-slate-800 py-1.5 px-3 rounded-full hover:ring-2 hover:ring-primary/20 transition-all group">
                   <div className="w-6 h-6 rounded-full bg-primary/20 flex items-center justify-center">
@@ -180,7 +177,7 @@ const Landing = () => {
             <div className="flex gap-8 text-sm font-bold text-slate-500 uppercase tracking-wider">
               <Link to="/chat" className="hover:text-primary transition-colors">Chat</Link>
               <Link to="/analyze" className="hover:text-primary transition-colors">Analyzer</Link>
-              <Link to="/dashboard" className="hover:text-primary transition-colors">Dashboard</Link>
+              <Link to="/chat" className="hover:text-primary transition-colors">Chat</Link>
               <Link to="/profile" className="hover:text-primary transition-colors">Profile</Link>
             </div>
             <div className="text-xs font-bold text-slate-400 uppercase">

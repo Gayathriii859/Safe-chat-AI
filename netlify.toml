@@ -1,11 +1,18 @@
 [build]
   base = "frontend"
-  command = "npm install --legacy-peer-deps && npm run build"
+  command = "npm ci --legacy-peer-deps && npm run build"
   publish = "dist"
 
+# Redirects for SPA
 [[redirects]]
   from = "/*"
   to = "/index.html"
+  status = 200
+
+# Cache static assets
+[[redirects]]
+  from = "/assets/*"
+  to = "/assets/:splat"
   status = 200
 
 [build.environment]

@@ -1,19 +1,22 @@
 import React, { useState, useRef, useEffect, useCallback, type ChangeEvent, type KeyboardEvent } from 'react';
 import '../lib/windowStorage';
+import '../styles/chat-improvements.css';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { ScrollArea } from './ui/scroll-area';
 import { Card } from './ui/card';
-import { Send, Shield, LogOut, LayoutDashboard, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X, BarChart3, Zap, Paperclip, Image as ImageIcon, FileText, X as CloseIcon, Mic, Download, Trash2, Phone, Video, Plus, Users, Search } from 'lucide-react';
+import { Send, Shield, LogOut, Home, User, Flag, DownloadCloud, ArrowLeft, Menu, X, Zap, Paperclip, Image as ImageIcon, FileText, X as CloseIcon, Mic, Download, Trash2, Phone, Video, Plus, Users, Search } from 'lucide-react';
 import MessageAnalysis from './MessageAnalysis';
 import AudioPlayer from './AudioPlayer';
 import VoiceRecorder from './VoiceRecorder';
 import ToxicityDisplay from './ToxicityDisplay';
 import UserProfileModal from './UserProfileModal';
+import { MessageGroup, useMessageGroups } from './MessageGroup';
 import { VideoCallButton } from './VideoCallButton';
 import { analyzeMessage } from '../lib/ml-analyzer';
 import { profileSearchCache, normalizeSearchQuery } from '../lib/searchCache';
 import { deleteMessage, downloadFile, getFileNameFromUrl } from '../lib/securityUtils';
+import { useMessageActions } from '../hooks/useMessageActions';
 import nacl from 'tweetnacl';
 import { decodeBase64 } from 'tweetnacl-util';
 import { useAuth } from '../hooks/useAuth';
@@ -230,10 +233,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
   }, []);
 
   // Fetch messages for a specific conversation
-  const fetchMessages = useCallback(async (convId?: string) => {
+  const fetchMessages = useCallback(async (convId?: string, isGroup?: boolean) => {
     const token = await window.storage.getItem('token');
       tokenRef.current = token;
-      const cid = convId || selectedConversationId || conversationId;
+      const cid = convId || selectedConversationId || conversationId || groupId;
 
       if (!cid) {
         setMessages([]);
@@ -252,9 +255,9 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         // No cached messages available
       }
 
-      // Determine API endpoint based on URL params or fallback to conversations
-      // Check if this is a group by looking at the current route params or from convId pattern
-      const currentGroupId = groupId;
+      // Determine API endpoint based on isGroup flag or URL params
+      // Priority: explicit isGroup param > URL groupId param > URL conversationId param
+      const currentGroupId = isGroup === true ? cid : (isGroup === false ? undefined : groupId);
       
       // Safety check: if no groupId but trying to access group, skip fetch
       // Also check for string "undefined" which can happen from URL params
@@ -923,7 +926,8 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     fetchConversations();
     fetchUserGroups();
     if ((conversationId && conversationId !== "undefined") || (groupId && groupId !== "undefined")) {
-      fetchMessages(conversationId || groupId);
+      // Pass isGroup flag based on which param exists
+      fetchMessages(conversationId || groupId, groupId !== undefined);
     }
 
     // Polling fallback - reduced to prevent rate limiting
@@ -931,8 +935,8 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     const pollInterval = setInterval(() => {
       fetchConversations();
       fetchUserGroups();
-      if (selectedConversationId || conversationId) {
-        fetchMessages();
+      if (selectedConversationId && selectedConversationId !== "undefined") {
+        fetchMessages(selectedConversationId, conversationId === undefined && groupId !== undefined);
       }
     }, 30000); // Increased from 5000ms to 30000ms (30 seconds) to reduce API load
 
@@ -1424,7 +1428,8 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     if ((conversationId || groupId) && (conversationId || groupId) !== selectedConversationId) {
       setSelectedConversationId(conversationId || groupId || null);
       if (conversationId || groupId) {
-        fetchMessages(conversationId || groupId);
+        // Pass isGroup flag based on which param is set
+        fetchMessages(conversationId || groupId, !!groupId);
       }
     }
   }, [conversationId, groupId, selectedConversationId, fetchMessages]);
@@ -1630,7 +1635,8 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                 variant: 'destructive',
               });
             } else {
-              await fetchMessages();
+              // Refresh messages with proper isGroup flag
+              await fetchMessages(undefined, !!groupId);
             }
           }
         }
@@ -1841,29 +1847,11 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       navigate(`/chat/group/${convId}`);
     } else {
       navigate(`/chat/${convId}`);
-      
-      // For regular conversations, ensure it exists in backend
-      // If it's a direct message, the conversation might not exist yet
-      try {
-        const token = await window.storage.getItem('token');
-        const url = `${BACKEND_URL}/api/conversations/${convId}`;
-        const res = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {}
-        });
-        
-        if (!res.ok) {
-          // Conversation doesn't exist, try to create it
-          // This will be handled when first message is sent
-          console.warn('Conversation not found, will be created on first message');
-        }
-      } catch (err) {
-        console.warn('Failed to verify conversation:', err);
-      }
     }
     
-    // Defer heavy message fetching to next tick
-    Promise.resolve().then(() => fetchMessages(convId)).catch((err) => {
-      console.error('Error fetching messages:', err);
+    // Defer message fetching to next tick with proper isGroup flag
+    Promise.resolve().then(() => fetchMessages(convId, isGroup)).catch((err) => {
+      logger.error('Error fetching messages', { convId, isGroup, error: err });
     });
   };
 
@@ -1934,18 +1922,6 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     <span className="hidden lg:inline">Home</span>
                   </Button>
                 </Link>
-                <Link to="/dashboard">
-                  <Button variant="ghost" size="sm">
-                    <LayoutDashboard className="w-4 h-4 mr-1" />
-                    <span className="hidden lg:inline">Dashboard</span>
-                  </Button>
-                </Link>
-                <Link to="/ml-metrics">
-                  <Button variant="ghost" size="sm">
-                    <BarChart3 className="w-4 h-4 mr-1" />
-                    <span className="hidden lg:inline">ML Metrics</span>
-                  </Button>
-                </Link>
                 <Link to="/analyze">
                   <Button variant="ghost" size="sm">
                     <Zap className="w-4 h-4 mr-1" />
@@ -1980,18 +1956,6 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                 <Button variant="ghost" size="sm" className="w-full justify-start">
                   <Home className="w-4 h-4 mr-2" />
                   Home
-                </Button>
-              </Link>
-              <Link to="/dashboard" onClick={() => setShowMobileMenu(false)}>
-                <Button variant="ghost" size="sm" className="w-full justify-start">
-                  <LayoutDashboard className="w-4 h-4 mr-2" />
-                  Dashboard
-                </Button>
-              </Link>
-              <Link to="/ml-metrics" onClick={() => setShowMobileMenu(false)}>
-                <Button variant="ghost" size="sm" className="w-full justify-start">
-                  <BarChart3 className="w-4 h-4 mr-2" />
-                  ML Metrics
                 </Button>
               </Link>
               <Link to="/analyze" onClick={() => setShowMobileMenu(false)}>
@@ -2794,250 +2758,78 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     )}
                   </Card>
                 ) : (
-                  messages.map((message) => (
-                    <div key={message.id} className="animate-slide-up">
-                      <Card className="p-3 md:p-4 bg-card border-border">
-                        <div className="flex items-start gap-2 md:gap-3">
-                          <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-gradient-primary flex items-center justify-center text-xs md:text-sm font-semibold text-primary-foreground flex-shrink-0">
-                            {(((message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))).charAt && ((message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))).charAt(0).toUpperCase()) || '?'}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1">
-                              <span className="font-semibold text-sm md:text-base text-foreground truncate">
-                                {(message.profiles && message.profiles.username) || (message.user_id === user?.id ? 'You' : (message.user_id ? `User ${message.user_id.substring(0, 8)}` : 'Unknown'))}
-                              </span>
-                              <span className="text-xs text-muted-foreground flex-shrink-0">
-                                {new Date(message.created_at).toLocaleTimeString()}
-                              </span>
-                            </div>
-                            {message.content && (
-                              <p className="text-sm md:text-base text-foreground mb-2 md:mb-3 break-words leading-relaxed">{message.content}</p>
-                            )}
-                            {/* Audio Message Player */}
-                            {message.messageType === 'audio' && message.file_url && (
-                              <div className="mb-2 md:mb-3">
-                                <AudioPlayer
-                                  src={message.file_url}
-                                  duration={message.audio_duration || 0}
-                                  waveform={message.audio_waveform}
-                                  fileName={message.file_name}
-                                />
-                              </div>
-                            )}
-                            {/* Image Message */}
-                            {message.messageType === 'image' && message.file_url && (
-                              <div className="mb-2 md:mb-3">
-                                <a
-                                  href={message.file_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-block"
-                                >
-                                  <img
-                                    src={message.file_url}
-                                    alt={message.file_name || 'Attachment'}
-                                    className="max-w-xs md:max-w-sm rounded-md border border-border hover:opacity-80 transition-opacity"
-                                  />
-                                </a>
-                              </div>
-                            )}
-                            {/* File/Document Message */}
-                            {message.messageType === 'file' && message.file_url && (
-                              <div className="mb-2 md:mb-3">
-                                <a
-                                  href={message.file_url}
-                                  download={message.file_name}
-                                  className="inline-flex items-center gap-2 px-3 py-2 bg-accent/10 border border-border rounded-md hover:bg-accent/20 transition-colors"
-                                >
-                                  <FileText className="w-4 h-4 text-muted-foreground" />
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="text-xs md:text-sm font-medium text-foreground truncate max-w-[200px]">
-                                      {message.file_name || 'Document'}
-                                    </span>
-                                    {message.file_size && (
-                                      <span className="text-xs text-muted-foreground">
-                                        {(message.file_size / 1024 / 1024).toFixed(2)} MB
-                                      </span>
-                                    )}
-                                  </div>
-                                </a>
-                              </div>
-                            )}
-                            {/* Legacy file_url support (backward compatibility) */}
-                            {!message.messageType && message.file_url && (
-                              <div className="mb-2 md:mb-3">
-                                {message.file_type && message.file_type.startsWith('image/') ? (
-                                  <a
-                                    href={message.file_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-block"
-                                  >
-                                    <img
-                                      src={message.file_url}
-                                      alt={message.file_name || 'Attachment'}
-                                      className="max-w-xs md:max-w-sm rounded-md border border-border hover:opacity-80 transition-opacity"
-                                    />
-                                  </a>
-                                ) : (
-                                  <a
-                                    href={message.file_url}
-                                    download={message.file_name}
-                                    className="inline-flex items-center gap-2 px-3 py-2 bg-accent/10 border border-border rounded-md hover:bg-accent/20 transition-colors"
-                                  >
-                                    <FileText className="w-4 h-4 text-muted-foreground" />
-                                    <div className="flex flex-col gap-0.5">
-                                      <span className="text-xs md:text-sm font-medium text-foreground truncate max-w-[200px]">
-                                        {message.file_name || 'Document'}
-                                      </span>
-                                      {message.file_size && (
-                                        <span className="text-xs text-muted-foreground">
-                                          {(message.file_size / 1024 / 1024).toFixed(2)} MB
-                                        </span>
-                                      )}
-                                    </div>
-                                  </a>
-                                )}
-                              </div>
-                            )}
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {/* Download button for files and voice messages */}
-                              {(message.messageType === 'audio' || message.messageType === 'file' || message.messageType === 'image' || message.file_url) && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 text-xs"
-                                  onClick={() => {
-                                    downloadFile(message.file_url, message.file_name || getFileNameFromUrl(message.file_url));
-                                  }}
-                                >
-                                  <Download className="w-3 h-3 md:mr-1.5" />
-                                  <span className="hidden sm:inline">Download</span>
-                                </Button>
-                              )}
-                              
-                              {/* Delete button for message creator only */}
-                              {message.user_id === user?.id && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 text-xs hover:text-destructive"
-                                  onClick={async () => {
-                                    if (!confirm('Delete this message? This cannot be undone.')) return;
-                                    try {
-                                      const result = await deleteMessage(message.id);
-                                      if (result.ok) {
-                                        // Remove from local UI
-                                        setMessages((cur) => cur.filter((m) => m.id !== message.id));
-                                        // Remove from local storage
-                                        try {
-                                          await window.storage.removeMessage(message.id);
-                                        } catch (e) {
-                                          // Ignore storage error
-                                        }
-                                        toast({ title: 'Deleted', description: 'Message deleted successfully' });
-                                      } else {
-                                        toast({ 
-                                          title: 'Error', 
-                                          description: result.error || 'Could not delete message',
-                                          variant: 'destructive'
-                                        });
-                                      }
-                                    } catch (err) {
-                                      console.error('Delete error', err);
-                                      toast({ 
-                                        title: 'Error', 
-                                        description: 'Could not delete message',
-                                        variant: 'destructive'
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <Trash2 className="w-3 h-3 md:mr-1.5" />
-                                  <span className="hidden sm:inline">Delete</span>
-                                </Button>
-                              )}
-                              
-                              {!(message.flagged || message.is_flagged || (message.user_reports || 0) > 0) && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 text-xs"
-                                  onClick={async () => {
-                                    try {
-                                      const token = await window.storage.getItem('token');
-                                      const res = await fetch(`${BACKEND_URL}/api/messages/${message.id}/flag`, {
-                                        method: 'POST',
-                                        headers: {
-                                          'Content-Type': 'application/json',
-                                          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-                                        },
-                                        body: JSON.stringify({ reason: 'user_report' }),
-                                      });
-                                      if (res.ok) {
-                                        const json = await res.json();
-                                        toast({ title: 'Flagged', description: 'Message sent to moderation' });
-                                        setMessages((cur) => cur.map((m) => (m.id === message.id ? {
-                                          ...m,
-                                          ...(json?.data || {}),
-                                          flagged: true,
-                                          is_flagged: true,
-                                          moderation_status: 'flagged',
-                                          review_status: 'pending_review',
-                                          user_reports: (m.user_reports || 0) + 1,
-                                        } : m)));
-                                      } else {
-                                        toast({ title: 'Error', description: 'Could not flag message' });
-                                      }
-                                    } catch (err) {
-                                      console.error('Flag error', err);
-                                      toast({ title: 'Error', description: 'Could not flag message' });
-                                    }
-                                  }}
-                                >
-                                  <Flag className="w-3 h-3 md:mr-1.5" />
-                                  <span className="hidden sm:inline">Flag</span>
-                                </Button>
-                              )}
-                              {(message.flagged || message.is_flagged || (message.user_reports || 0) > 0) && (
-                                <div className="text-xs text-muted-foreground px-2 py-1">Flagged</div>
-                              )}
-                            </div>
-                            {message.delivery === 'sending' && (
-                              <div className="text-xs text-muted-foreground mb-2">Sending…</div>
-                            )}
-                            {message.delivery === 'blocked' && (
-                              <div className="text-xs text-destructive mb-2">
-                                Blocked for review: {message.quarantine_reason || 'This message was not delivered.'}
-                              </div>
-                            )}
-                            {message.content === '(encrypted message)' && (
-                              <div className="text-xs text-muted-foreground mt-1">
-                                This message is encrypted. If you have your private key, import it in your <a href="/profile" className="underline">Profile</a> to decrypt it locally.
-                              </div>
-                            )}
-                            <ToxicityDisplay
-                              isAbusive={message.is_abusive}
-                              score={message.abuse_score}
-                              severity={message.severity}
-                              abuseType={message.abuse_type}
-                              emotions={message.emotions}
-                              isSender={message.user_id === user?.id}
-                              messageContent={message.content}
-                            />
-                            {Array.isArray(message.read_by) && message.read_by.length > 0 && (
-                              <div className="text-xs text-muted-foreground mt-2">
-                                Read by:{' '}
-                                {message.read_by
-                                  .map((r) => (r.user_id === user?.id ? 'You' : r.user_id.substring(0, 8)))
-                                  .join(', ')}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </Card>
-                    </div>
-                  ))
+                  (() => {
+                    const messageGroups = useMessageGroups(messages);
+                    return messageGroups.map((group, idx) => (
+                      <MessageGroup
+                        key={`group-${group[0].id}`}
+                        messages={group}
+                        currentUserId={user?.id || ''}
+                        onDelete={async (messageId) => {
+                          try {
+                            const result = await deleteMessage(messageId);
+                            if (result.ok) {
+                              setMessages((cur) => cur.filter((m) => m.id !== messageId));
+                              try {
+                                await window.storage.removeMessage(messageId);
+                              } catch (e) {
+                                // Ignore storage error
+                              }
+                              toast({ title: 'Deleted', description: 'Message deleted successfully' });
+                            } else {
+                              toast({ 
+                                title: 'Error', 
+                                description: result.error || 'Could not delete message',
+                                variant: 'destructive'
+                              });
+                            }
+                          } catch (err) {
+                            console.error('Delete error', err);
+                            toast({ 
+                              title: 'Error', 
+                              description: 'Could not delete message',
+                              variant: 'destructive'
+                            });
+                          }
+                        }}
+                        onFlag={async (messageId, reason) => {
+                          try {
+                            const token = await window.storage.getItem('token');
+                            const res = await fetch(`${BACKEND_URL}/api/messages/${messageId}/flag`, {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                              },
+                              body: JSON.stringify({ reason: reason || 'user_report' }),
+                            });
+                            if (res.ok) {
+                              const json = await res.json();
+                              toast({ title: 'Flagged', description: 'Message sent to moderation' });
+                              setMessages((cur) => cur.map((m) => (m.id === messageId ? {
+                                ...m,
+                                ...(json?.data || {}),
+                                flagged: true,
+                                is_flagged: true,
+                                moderation_status: 'flagged',
+                                review_status: 'pending_review',
+                                user_reports: (m.user_reports || 0) + 1,
+                              } : m)));
+                            } else {
+                              toast({ title: 'Error', description: 'Could not flag message' });
+                            }
+                          } catch (err) {
+                            console.error('Flag error', err);
+                            toast({ title: 'Error', description: 'Could not flag message' });
+                          }
+                        }}
+                        onDownload={(url, filename) => {
+                          downloadFile(url, filename);
+                        }}
+                        previousSenderId={idx > 0 ? messageGroups[idx - 1][0].user_id : undefined}
+                      />
+                    ));
+                  })()
                 )}
                 {isAnalyzing && (
                   <Card className="p-4 bg-card/50 border-dashed animate-pulse">

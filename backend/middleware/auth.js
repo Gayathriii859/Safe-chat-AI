@@ -109,7 +109,7 @@ const authenticate = async (req, res, next) => {
 
     // Validate that user has an ID field (critical for permission checks)
     if (!user.id) {
-      console.error('User missing id field:', user._id);
+      logger.error('User missing id field', { userId: user._id });
       return res.status(401).json({ error: 'User record invalid - missing id field' });
     }
 
@@ -121,7 +121,7 @@ const authenticate = async (req, res, next) => {
     req.userId = user.id;  // Also set for easy access
     next();
   } catch (error) {
-    console.error('Auth error:', error);
+    logger.error('Auth error', { error: error.message });
     return res.status(401).json({ error: 'Authentication failed' });
   }
 };

@@ -10,8 +10,9 @@
  * SETUP GROUP VIDEO CALL HANDLERS
  * @param {Object} io - Socket.IO server instance
  * @param {Object} groupVideoService - Group video calling service instance
+ * @param {Object} logger - Logger service instance
  */
-function setupGroupVideoHandlers(io, groupVideoService) {
+function setupGroupVideoHandlers(io, groupVideoService, logger) {
 
   io.on('connection', (socket) => {
     const userId = socket.data?.userId;
@@ -44,10 +45,10 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         });
 
         callback({ success: true, room });
-        console.log(`[SocketIO] Room created by ${userName}: ${room.id}`);
+        logger.info('[SocketIO] Room created', { userName, roomId: room.id, maxParticipants: room.maxParticipants });
 
       } catch (error) {
-        console.error('[SocketIO] create-room error:', error);
+        logger.error('[SocketIO] create-room error', { error: error.message, userName });
         callback({ success: false, error: error.message });
       }
     });
@@ -96,10 +97,10 @@ function setupGroupVideoHandlers(io, groupVideoService) {
           totalParticipants: result.participants.length
         });
 
-        console.log(`[SocketIO] User ${displayName} joined room ${roomId}`);
+        logger.info('[SocketIO] User joined room', { displayName, roomId, totalParticipants: result.participants.length });
 
       } catch (error) {
-        console.error('[SocketIO] join-room error:', error);
+        logger.error('[SocketIO] join-room error', { error: error.message, displayName, roomId });
         callback({ success: false, error: error.message });
       }
     });
@@ -133,10 +134,10 @@ function setupGroupVideoHandlers(io, groupVideoService) {
           remainingParticipants: room ? room.participants.length : 0
         });
 
-        console.log(`[SocketIO] User ${userId} left room ${roomId}`);
+        logger.info('[SocketIO] User left room', { userId, roomId, remainingParticipants: room ? room.participants.length : 0 });
 
       } catch (error) {
-        console.error('[SocketIO] leave-room error:', error);
+        logger.error('[SocketIO] leave-room error', { error: error.message, userId, roomId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -154,7 +155,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         const participants = groupVideoService.getRoomParticipants(roomId);
         callback({ success: true, participants });
       } catch (error) {
-        console.error('[SocketIO] get-room-participants error:', error);
+        logger.error('[SocketIO] get-room-participants error', { error: error.message, roomId: data?.roomId });
         callback({ success: false, error: error.message });
       }
     });
@@ -197,7 +198,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true, sent: true });
 
       } catch (error) {
-        console.error('[SocketIO] send-offer error:', error);
+        logger.error('[SocketIO] send-offer error', { error: error.message, userId, roomId: data?.roomId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -225,7 +226,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true, sent: true });
 
       } catch (error) {
-        console.error('[SocketIO] send-answer error:', error);
+        logger.error('[SocketIO] send-answer error', { error: error.message, userId, roomId: data?.roomId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -253,7 +254,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true });
 
       } catch (error) {
-        console.error('[SocketIO] send-ice-candidate error:', error);
+        logger.error('[SocketIO] send-ice-candidate error', { error: error.message, userId, roomId: data?.roomId });
       }
     });
 
@@ -270,7 +271,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         const candidates = groupVideoService.getIceCandidates(roomId, userId, fromUserId);
         callback({ success: true, candidates });
       } catch (error) {
-        console.error('[SocketIO] get-ice-candidates error:', error);
+        logger.error('[SocketIO] get-ice-candidates error', { error: error.message, roomId: data?.roomId, fromUserId: data?.fromUserId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -307,7 +308,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true });
 
       } catch (error) {
-        console.error('[SocketIO] toggle-audio error:', error);
+        logger.error('[SocketIO] toggle-audio error', { error: error.message, userId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -340,7 +341,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true });
 
       } catch (error) {
-        console.error('[SocketIO] toggle-video error:', error);
+        logger.error('[SocketIO] toggle-video error', { error: error.message, userId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -373,7 +374,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true });
 
       } catch (error) {
-        console.error('[SocketIO] start-screen-share error:', error);
+        logger.error('[SocketIO] start-screen-share error', { error: error.message, userId, roomId: data?.roomId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -402,7 +403,7 @@ function setupGroupVideoHandlers(io, groupVideoService) {
         callback?.({ success: true });
 
       } catch (error) {
-        console.error('[SocketIO] stop-screen-share error:', error);
+        logger.error('[SocketIO] stop-screen-share error', { error: error.message, userId, roomId: data?.roomId });
         callback?.({ success: false, error: error.message });
       }
     });
@@ -426,16 +427,16 @@ function setupGroupVideoHandlers(io, groupVideoService) {
             reason: 'disconnect'
           });
 
-          console.log(`[SocketIO] User ${userId} disconnected from room ${roomId}`);
+          logger.info('[SocketIO] User disconnected from room', { userId, roomId });
         }
 
       } catch (error) {
-        console.error('[SocketIO] disconnect error:', error);
+        logger.error('[SocketIO] disconnect error', { error: error.message, userId });
       }
     });
   });
 
-  console.log('[GroupVideo] Socket.IO handlers registered');
+  logger.info('[GroupVideo] Socket.IO handlers registered');
 }
 
 module.exports = setupGroupVideoHandlers;

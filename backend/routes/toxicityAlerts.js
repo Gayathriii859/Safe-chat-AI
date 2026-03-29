@@ -5,6 +5,8 @@
 const express = require('express');
 const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
+const logger = require('../utils/logger');
+const { parseInt: parseIntSafe } = require('../utils/envConfig');
 const { analyzeMessageAndNotify } = require('../services/toxicMessageHandler');
 const ToxicFlaggedMessage = require('../models/toxic_flagged_message');
 const User = require('../models/user');
@@ -70,7 +72,7 @@ router.post('/messages/analyze', (req, res, next) => {
 
     res.json(result);
   } catch (error) {
-    console.error('Error analyzing message:', error);
+    logger.error('Error analyzing message', { error: error.message });
     res.status(500).json({
       success: false,
       error: 'Internal server error',
@@ -92,7 +94,19 @@ router.post('/messages/analyze', (req, res, next) => {
 router.get('/flagged-messages', async (req, res) => {
   try {
     const { page = 1, limit = 20, status, user_id, sort = '-created_at' } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    
+    // Safe int parsing with validation
+    const parsedPage = parseIntSafe(page, 1);
+    const parsedLimit = Math.min(parseIntSafe(limit, 20), 100); // Cap at 100 per page
+    
+    if (parsedPage < 1) {
+      return res.status(400).json({
+        success: false,
+        error: 'Page must be a positive integer',
+      });
+    }
+    
+    const skip = (parsedPage - 1) * parsedLimit;
 
     // Build filter
     const filter = {};
@@ -111,7 +125,7 @@ router.get('/flagged-messages', async (req, res) => {
     const flaggedMessages = await ToxicFlaggedMessage.find(filter)
       .sort(sortObj)
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(parsedLimit);
 
     const total = await ToxicFlaggedMessage.countDocuments(filter);
 
@@ -119,14 +133,14 @@ router.get('/flagged-messages', async (req, res) => {
       success: true,
       data: flaggedMessages,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page: parsedPage,
+        limit: parsedLimit,
         total,
-        pages: Math.ceil(total / parseInt(limit)),
+        pages: Math.ceil(total / parsedLimit),
       },
     });
   } catch (error) {
-    console.error('Error fetching flagged messages:', error);
+    logger.error('Error fetching flagged messages', { error: error.message });
     res.status(500).json({
       success: false,
       error: 'Internal server error',
@@ -156,7 +170,7 @@ router.get('/flagged-messages/:id', async (req, res) => {
       data: flaggedMessage,
     });
   } catch (error) {
-    console.error('Error fetching flagged message:', error);
+    logger.error('Error fetching flagged message', { error: error.message });
     res.status(500).json({
       success: false,
       error: 'Internal server error',

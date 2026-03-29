@@ -21,8 +21,7 @@ const groupSchema = new mongoose.Schema({
     default: ''
   },
   ownerId: { 
-    type: mongoose.Schema.Types.ObjectId, 
-    ref: 'User', 
+    type: String, 
     required: true,
     index: true
   },

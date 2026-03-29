@@ -94,7 +94,7 @@ class GroupManagementService {
       }
 
       // 2. Validate user exists
-      const user = await User.findById(userId).session(session);
+      const user = await User.findOne({ id: userId }).session(session);
       if (!user) {
         throw new Error('USER_NOT_FOUND');
       }
@@ -211,8 +211,8 @@ class GroupManagementService {
         // It's an email
         userToAdd = await User.findOne({ email: userIdentifier.toLowerCase() });
       } else {
-        // It's a user ID
-        userToAdd = await User.findById(userIdentifier);
+        // Try to find by UUID id
+        userToAdd = await User.findOne({ id: userIdentifier });
       }
       
       if (!userToAdd) {
@@ -236,7 +236,7 @@ class GroupManagementService {
       // 4. Check if user is already a member
       const existingMember = await GroupMembers.findOne({
         groupId: group._id,
-        userId: userToAdd._id
+        userId: userToAdd.id
       });
 
       if (existingMember) {
@@ -248,7 +248,7 @@ class GroupManagementService {
       const newMember = new GroupMembers({
         id: memberId,
         groupId: group._id,
-        userId: userToAdd._id,
+        userId: userToAdd.id,
         role: ROLES.MEMBER
       });
 

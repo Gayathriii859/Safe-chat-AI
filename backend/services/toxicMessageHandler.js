@@ -4,6 +4,8 @@
  */
 
 const { v4: uuidv4 } = require('uuid');
+const logger = require('../utils/logger');
+const { parseFloat: parseFloatSafe } = require('../utils/envConfig');
 const EmailService = require('../services/emailService');
 const ToxicFlaggedMessage = require('../models/toxic_flagged_message');
 const User = require('../models/user');
@@ -13,7 +15,7 @@ const Message = require('../models/message');
 const emailService = new EmailService();
 
 // Configuration
-const TOXICITY_THRESHOLD = parseFloat(process.env.TOXICITY_THRESHOLD || 0.70);
+const TOXICITY_THRESHOLD = parseFloatSafe(process.env.TOXICITY_THRESHOLD, 0.70);
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').filter(e => e.trim());
 const LOG_DIR = process.env.LOG_DIR || './logs';
 
@@ -28,7 +30,7 @@ async function analyzeMessageAndNotify(message, userId, conversationId = null) {
     const profile = await Profile.findOne({ user_id: userId });
 
     if (!user || !profile) {
-      console.error(`User not found for ID: ${userId}`);
+      logger.warn('User not found for analysis', { userId });
       return {
         success: false,
         error: 'User not found',
@@ -39,7 +41,7 @@ async function analyzeMessageAndNotify(message, userId, conversationId = null) {
     const analysisResult = await performToxicityAnalysis(message);
 
     if (!analysisResult.success) {
-      console.error('Toxicity analysis failed:', analysisResult.error);
+      logger.error('Toxicity analysis failed', { error: analysisResult.error });
       return {
         success: false,
         error: 'Analysis failed',
@@ -165,7 +167,7 @@ async function analyzeMessageAndNotify(message, userId, conversationId = null) {
       },
     };
   } catch (error) {
-    console.error('Error in analyzeMessageAndNotify:', error);
+    logger.error('Error in analyzeMessageAndNotify', { error: error.message });
     return {
       success: false,
       error: error.message,
@@ -198,7 +200,7 @@ async function sendUserNotificationEmail(
 
     return result;
   } catch (error) {
-    console.error('Error sending user notification:', error.message);
+    logger.error('Error sending user notification', { error: error.message });
     return false;
   }
 }
@@ -236,7 +238,7 @@ async function sendAdminNotificationEmails(
 
     return results;
   } catch (error) {
-    console.error('Error sending admin notifications:', error.message);
+    logger.error('Error sending admin notifications', { error: error.message });
     return [];
   }
 }
@@ -262,10 +264,10 @@ async function performToxicityAnalysis(messageText) {
     }
 
     // Fallback: Use fallback analysis if Python API fails
-    console.warn('Python analysis API failed, using fallback analysis');
+    logger.warn('Python analysis API failed, using fallback analysis');
     return getFallbackAnalysis(messageText);
   } catch (error) {
-    console.error('Error in performToxicityAnalysis:', error.message);
+    logger.error('Error in performToxicityAnalysis', { error: error.message });
     return {
       success: false,
       error: error.message,
@@ -309,7 +311,7 @@ async function callPythonAnalysisAPI(text) {
       censored_text: result.censored_text || text,
     };
   } catch (error) {
-    console.error('Error calling Python API:', error.message);
+    logger.debug('Error calling Python API', { error: error.message });
     return {
       success: false,
       error: error.message,
@@ -363,7 +365,7 @@ function logAnalysis(data) {
     ...data,
   });
 
-  console.log(`[ANALYSIS] ${logEntry}`);
+  logger.debug('[ANALYSIS]', { data });
 
   // Optionally write to file
   if (process.env.LOG_TO_FILE === 'true') {
@@ -374,7 +376,7 @@ function logAnalysis(data) {
     try {
       fs.appendFileSync(logFile, logEntry + '\n');
     } catch (error) {
-      console.error('Error writing to log file:', error.message);
+      logger.debug('Error writing analysis log to file', { error: error.message });
     }
   }
 }
@@ -395,7 +397,7 @@ function logFlaggedMessage(flaggedMessage) {
     admin_notification_sent: flaggedMessage.admin_notification_sent,
   });
 
-  console.log(`[FLAGGED] ${logEntry}`);
+  logger.debug('[FLAGGED]', { data: flaggedMessage });
 
   // Optionally write to file
   if (process.env.LOG_TO_FILE === 'true') {
@@ -406,7 +408,7 @@ function logFlaggedMessage(flaggedMessage) {
     try {
       fs.appendFileSync(logFile, logEntry + '\n');
     } catch (error) {
-      console.error('Error writing to log file:', error.message);
+      logger.debug('Error writing flagged message log to file', { error: error.message });
     }
   }
 }

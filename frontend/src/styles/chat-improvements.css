@@ -1,0 +1,328 @@
+/* Chat Interface Animations and Styles */
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pulse-warning {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes typing-indicator {
+  0%, 60%, 100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+/* Message bubble entrance animation */
+.animate-slide-up {
+  animation: slide-up 0.3s ease-out;
+}
+
+/* Toxicity warning pulse */
+.animate-pulse-warning {
+  animation: pulse-warning 2s infinite;
+}
+
+/* Typing indicator dots */
+.typing-dot {
+  animation: typing-indicator 1.4s infinite;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+/* Message bubble styles */
+.message-bubble {
+  display: inline-block;
+  max-width: 85%;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+/* Sender message (right-aligned) */
+.message-sender {
+  justify-self: flex-end;
+  margin-left: auto;
+}
+
+/* Receiver message (left-aligned) */
+.message-receiver {
+  justify-self: flex-start;
+  margin-right: auto;
+}
+
+/* Message group container */
+.message-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-bottom: 12px;
+}
+
+/* Message bubble borders and shadows */
+.message-bubble-content {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: box-shadow 0.2s ease;
+}
+
+.message-bubble-content:hover {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+}
+
+/* Toxicity-flagged message styles */
+.message-bubble-flagged {
+  border-left: 3px solid rgb(239, 68, 68);
+  background-color: rgba(239, 68, 68, 0.05);
+}
+
+.message-bubble-flagged.severity-high {
+  border-left-color: rgb(239, 68, 68);
+}
+
+.message-bubble-flagged.severity-medium {
+  border-left-color: rgb(249, 115, 22);
+}
+
+.message-bubble-flagged.severity-low {
+  border-left-color: rgb(234, 179, 8);
+}
+
+/* Message hover state for actions */
+.message-container:hover .message-actions {
+  opacity: 1;
+}
+
+/* Smooth scroll behavior */
+.chat-messages-container {
+  scroll-behavior: smooth;
+}
+
+/* Character counter for long messages */
+.char-count {
+  font-size: 0.75rem;
+  color: hsl(var(--muted-foreground));
+  transition: color 0.2s ease;
+}
+
+.char-count.warning {
+  color: hsl(var(--destructive));
+}
+
+/* Input field focus states */
+.message-input:focus {
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 3px hsl(var(--primary) / 0.1);
+}
+
+/* Loading spinner in send button */
+.send-button-spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Read receipts */
+.read-receipt {
+  display: inline-block;
+  font-size: 0.75rem;
+  margin-left: 4px;
+  opacity: 0.7;
+}
+
+.read-receipt.read {
+  opacity: 1;
+  color: hsl(var(--primary));
+}
+
+/* Toxicity warning badge styles */
+.toxicity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.toxicity-badge.severity-high {
+  background-color: rgba(239, 68, 68, 0.2);
+  color: rgb(239, 68, 68);
+  border: 1px solid rgb(239, 68, 68);
+}
+
+.toxicity-badge.severity-medium {
+  background-color: rgba(249, 115, 22, 0.2);
+  color: rgb(249, 115, 22);
+  border: 1px solid rgb(249, 115, 22);
+}
+
+.toxicity-badge.severity-low {
+  background-color: rgba(234, 179, 8, 0.2);
+  color: rgb(234, 179, 8);
+  border: 1px solid rgb(234, 179, 8);
+}
+
+/* Quarantined message overlay */
+.quarantined-message {
+  position: relative;
+  opacity: 0.65;
+}
+
+.quarantined-message::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 10px,
+    rgba(0, 0, 0, 0.03) 10px,
+    rgba(0, 0, 0, 0.03) 20px
+  );
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+/* Message failure state */
+.message-failed {
+  border-left: 3px solid rgb(239, 68, 68);
+  background-color: rgba(239, 68, 68, 0.05);
+}
+
+/* Message sending state */
+.message-sending {
+  opacity: 0.7;
+  border-left: 3px solid rgb(59, 130, 246);
+}
+
+/* Group header with timestamp */
+.message-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 16px 0 8px;
+  opacity: 0.5;
+}
+
+.message-group-header::before,
+.message-group-header::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: currentColor;
+}
+
+.message-group-header-text {
+  padding: 0 12px;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+}
+
+/* Auto-scroll indicator */
+.scroll-to-bottom-button {
+  position: fixed;
+  bottom: 100px;
+  right: 24px;
+  z-index: 40;
+  animation: fade-in 0.3s ease-out;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .message-bubble {
+    max-width: 92%;
+  }
+
+  .message-group-header-text {
+    font-size: 0.7rem;
+  }
+
+  .toxicity-badge {
+    font-size: 0.7rem;
+    padding: 2px 6px;
+  }
+}
+
+/* Dark mode adjustments */
+@media (prefers-color-scheme: dark) {
+  .message-bubble-content {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+
+  .message-bubble-content:hover {
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: more) {
+  .message-bubble-flagged {
+    border-width: 2px;
+  }
+
+  .toxicity-badge {
+    border-width: 2px;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-up,
+  .animate-pulse-warning,
+  .typing-dot,
+  .send-button-spinner,
+  .scroll-to-bottom-button {
+    animation: none;
+  }
+
+  .message-bubble-content {
+    transition: none;
+  }
+
+  .char-count {
+    transition: none;
+  }
+}

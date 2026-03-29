@@ -6,6 +6,8 @@
 const nodemailer = require('nodemailer');
 const path = require('path');
 const fs = require('fs');
+const logger = require('../utils/logger');
+const { parseInt: parseIntSafe } = require('../utils/envConfig');
 
 class EmailService {
   constructor() {
@@ -25,7 +27,7 @@ class EmailService {
       if (emailProvider === 'gmail' || emailProvider === 'smtp') {
         this.transporter = nodemailer.createTransport({
           host: process.env.SMTP_HOST,
-          port: parseInt(process.env.SMTP_PORT || '587'),
+          port: parseIntSafe(process.env.SMTP_PORT, 587),
           secure: process.env.SMTP_SECURE === 'true', // true for 465, false for other ports
           auth: {
             user: process.env.SMTP_USER,
@@ -46,15 +48,15 @@ class EmailService {
       // Verify connection
       this.transporter.verify((error, success) => {
         if (error) {
-          console.error('Email service initialization failed:', error.message);
+          logger.error('Email service initialization failed', { error: error.message });
           this.initialized = false;
         } else {
-          console.log('Email service initialized successfully');
+          logger.info('Email service initialized successfully');
           this.initialized = true;
         }
       });
     } catch (error) {
-      console.error('Email service setup error:', error.message);
+      logger.error('Email service setup error', { error: error.message });
       this.initialized = false;
     }
   }
@@ -82,7 +84,7 @@ class EmailService {
     }
 
     if (userLimit.count >= this.maxEmails) {
-      console.warn(`Rate limit exceeded for user ${userId}`);
+      logger.warn('Email rate limit exceeded', { userId });
       return false;
     }
 
@@ -135,10 +137,10 @@ class EmailService {
       };
 
       const info = await this.transporter.sendMail(mailOptions);
-      console.log('User notification email sent:', info.messageId);
+      logger.info('User notification email sent', { messageId: info.messageId });
       return true;
     } catch (error) {
-      console.error('Failed to send user notification email:', error.message);
+      logger.error('Failed to send user notification email', { error: error.message });
       return false;
     }
   }
@@ -197,10 +199,10 @@ class EmailService {
       };
 
       const info = await this.transporter.sendMail(mailOptions);
-      console.log('Admin notification email sent:', info.messageId);
+      logger.info('Admin notification email sent', { messageId: info.messageId });
       return true;
     } catch (error) {
-      console.error('Failed to send admin notification email:', error.message);
+      logger.error('Failed to send admin notification email', { error: error.message });
       return false;
     }
   }

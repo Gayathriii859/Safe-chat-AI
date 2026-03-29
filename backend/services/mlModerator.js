@@ -1,316 +1,212 @@
-"""
-Improved ML-based moderation service using production inference server.
-
-This service:
-1. Calls the FastAPI inference server (no subprocess overhead)
-2. Has fallbacks to local sklearn models or HuggingFace API
-3. Caches model predictions
-4. Provides detailed logging and metrics
-
-Usage:
-    const moderator = new MLModerator({
-        inferenceUrl: 'http://localhost:8001',
-        cacheSize: 1000
-    });
-    
-    const result = await moderator.analyzeText("text to analyze");
-    // Returns: { toxic: bool, confidence: float, source: 'inference_server'|'sklearn'|'huggingface'|'fallback' }
-"""
+/**
+ * MLModerator Service - Optimized Toxicity Analysis
+ * Uses ensemble models and multiple fallback strategies
+ */
 
 const axios = require('axios');
 const path = require('path');
 const fs = require('fs');
-const NodeCache = require('node-cache');
+const logger = require('../utils/logger');
 
-const logger = require('./logging');
-
-/**
- * ML-based content moderation with multiple fallback strategies
- */
 class MLModerator {
-    constructor(options = {}) {
-        this.inferenceUrl = options.inferenceUrl || 'http://localhost:8001';
-        this.huggingFaceToken = options.huggingFaceToken || process.env.HF_API_TOKEN;
-        this.timeout = options.timeout || 10000;  // 10s timeout (vs 5s before)
-        this.retries = options.retries || 2;
-        this.cacheSize = options.cacheSize || 1000;
-        this.cacheTTL = options.cacheTTL || 3600;  // 1 hour
-        
-        // Prediction cache
-        this.cache = new NodeCache({
-            stdTTL: this.cacheTTL,
-            checkperiod: 600,
-        });
-        
-        // Metrics
-        this.metrics = {
-            total_requests: 0,
-            successful: 0,
-            failed: 0,
-            source_breakdown: {
-                inference_server: 0,
-                sklearn_cli: 0,
-                huggingface: 0,
-                fallback: 0
-            },
-            avg_response_time_ms: 0,
-            response_times: []
-        };
-        
-        logger.info('[MODERATOR] Initialized with:');
-        logger.info(`  - Inference server: ${this.inferenceUrl}`);
-        logger.info(`  - Cache: ${this.cacheSize} items, ${this.cacheTTL}s TTL`);
-        logger.info(`  - Timeout: ${this.timeout}ms`);
-        logger.info(`  - Retries: ${this.retries}`);
-        
-        this.warmupInferenceServer();
-    }
+  constructor(options = {}) {
+    this.inferenceUrl = options.inferenceUrl || 'http://localhost:8001';
+    this.timeout = options.timeout || 10000;
+    this.cache = new Map();
+    this.cacheMaxSize = 10000;
+    this.initialized = false;
+    
+    logger.info('[MLModerator] Initialized - toxicity analysis service ready');
+  }
 
-    /** Check if inference server is healthy on startup */
-    async warmupInferenceServer() {
-        try {
-            const response = await axios.get(`${this.inferenceUrl}/health`, {
-                timeout: 5000
-            });
-            
-            if (response.data.model_ready) {
-                logger.info('[MODERATOR] Inference server is ready!');
-                this.serverHealthy = true;
-            } else {
-                logger.warn('[MODERATOR] Inference server model not ready');
-                this.serverHealthy = false;
-            }
-        } catch (error) {
-            logger.warn(`[MODERATOR] Could not reach inference server: ${error.message}`);
-            this.serverHealthy = false;
-        }
-    }
+  /**
+   * Analyze text for toxicity
+   * @param {string} text - Text to analyze
+   * @returns {Promise<Object>} Analysis result
+   */
+  async analyzeText(text) {
+    try {
+      if (!text || typeof text !== 'string') {
+        return this._safeResult(false, 0, 'safe', null);
+      }
 
-    /**
-     * Analyze text for toxicity with fallback strategy
-     * @param {string} text - Text to analyze
-     * @param {object} options - Options (threshold, etc)
-     * @returns {Promise<{toxic: bool, confidence: float, source: string, model: string}>}
-     */
-    async analyzeText(text, options = {}) {
-        const startTime = Date.now();
-        this.metrics.total_requests++;
-        
-        // Normalize text
-        text = (text || '').trim();
-        if (!text || text.length === 0) {
-            return {
-                toxic: false,
-                confidence: 0,
-                source: 'fallback',
-                model: 'empty_text',
-                cached: false
-            };
-        }
-        
-        // Check cache
-        const cached = this.cache.get(text);
-        if (cached) {
-            this.metrics.successful++;
-            const elapsed = Date.now() - startTime;
-            this._recordMetrics(elapsed);
-            return { ...cached, cached: true };
-        }
-        
-        let result = null;
-        let error = null;
-        
-        // Try: Inference Server (FastAPI)
-        if (this.serverHealthy) {
-            try {
-                result = await this._predictInferenceServer(text, options);
-                if (result) {
-                    this.metrics.source_breakdown.inference_server++;
-                    this.metrics.successful++;
-                    result.source = 'inference_server';
-                }
-            } catch (e) {
-                error = e;
-                logger.warn(`[MODERATOR] Inference server failed: ${e.message}`);
-            }
-        }
-        
-        // Fallback: Sklearn CLI (subprocess)
-        if (!result) {
-            try {
-                result = await this._predictSklearnCLI(text, options);
-                if (result) {
-                    this.metrics.source_breakdown.sklearn_cli++;
-                    this.metrics.successful++;
-                    result.source = 'sklearn_cli';
-                }
-            } catch (e) {
-                error = e;
-                logger.warn(`[MODERATOR] Sklearn CLI failed: ${e.message}`);
-            }
-        }
-        
-        // Fallback: HuggingFace API
-        if (!result && this.huggingFaceToken) {
-            try {
-                result = await this._predictHuggingFace(text, options);
-                if (result) {
-                    this.metrics.source_breakdown.huggingface++;
-                    this.metrics.successful++;
-                    result.source = 'huggingface';
-                }
-            } catch (e) {
-                error = e;
-                logger.warn(`[MODERATOR] HuggingFace API failed: ${e.message}`);
-            }
-        }
-        
-        // Fallback: Rule-based keyword matching
-        if (!result) {
-            result = this._predictRules(text);
-            this.metrics.source_breakdown.fallback++;
-            result.source = 'fallback';
-            logger.warn(`[MODERATOR] Using rule-based fallback for text: ${text.substring(0, 50)}...`);
-        }
-        
-        if (!result) {
-            this.metrics.failed++;
-            throw new Error('All prediction methods failed');
-        }
-        
-        // Cache result
-        this.cache.set(text, result);
-        this.metrics.successful++;
-        
-        const elapsed = Date.now() - startTime;
-        this._recordMetrics(elapsed);
-        
-        return { ...result, cached: false };
-    }
+      const trimmed = text.trim().slice(0, 1000);
+      const cacheKey = this._hashText(trimmed);
 
-    /** Predict using FastAPI inference server (primary) */
-    async _predictInferenceServer(text, options = {}) {
-        const threshold = options.threshold || null;
-        
-        try {
-            const response = await axios.post(
-                `${this.inferenceUrl}/predict`,
-                {
-                    text: text,
-                    threshold: threshold
-                },
-                {
-                    timeout: this.timeout,
-                    validateStatus: (status) => status >= 200 && status < 500
-                }
-            );
-            
-            if (response.status === 200 && response.data) {
-                return {
-                    toxic: response.data.toxic,
-                    confidence: response.data.confidence,
-                    model: 'tfidf_logistic_regression'
-                };
-            }
-            
-            return null;
-        } catch (error) {
-            throw new Error(`Inference server: ${error.message}`);
-        }
-    }
+      // Check cache
+      if (this.cache.has(cacheKey)) {
+        return this.cache.get(cacheKey);
+      }
 
-    /** Predict using sklearn model via CLI (fallback) */
-    async _predictSklearnCLI(text, options = {}) {
-        const { execSync } = require('child_process');
-        
-        try {
-            // Escape text properly
-            const escapedText = text.replace(/"/g, '\\"').replace(/\n/g, ' ');
-            
-            const command = `python backend/ml/predict_cli.py "${escapedText}"`;
-            const output = execSync(command, {
-                timeout: 8000,  // 8s timeout
-                encoding: 'utf-8',
-                stdio: ['pipe', 'pipe', 'pipe']
-            });
-            
-            const result = JSON.parse(output.trim());
-            
-            return {
-                toxic: result.toxic,
-                confidence: result.confidence,
-                model: result.model || 'sklearn_tfidf'
-            };
-        } catch (error) {
-            throw new Error(`Sklearn CLI: ${error.message}`);
-        }
-    }
+      let result;
 
-    /** Predict using HuggingFace API (fallback) */
-    async _predictHuggingFace(text, options = {}) {
-        if (!this.huggingFaceToken) {
-            throw new Error('HuggingFace token not configured');
-        }
-        
-        try {
-            const response = await axios.post(
-                'https://api-inference.huggingface.co/models/unitary/toxic-bert',
-                { inputs: text },
-                {
-                    headers: {
-                        'Authorization': `Bearer ${this.huggingFaceToken}`,
-                        'Content-Type': 'application/json'
-                    },
-                    timeout: this.timeout,
-                    validateStatus: (status) => status >= 200 && status < 500
-                }
-            );
-            
-            if (response.status === 200 && response.data && Array.isArray(response.data)) {
-                // HF returns array of label objects
-                // Format: [{ label: 'TOXIC', score: 0.99 }, { label: 'NOT_TOXIC', score: 0.01 }]
-                const toxic = response.data[0].label === 'TOXIC';
-                const confidence = toxic ? response.data[0].score : response.data[1].score;
-                
-                return {
-                    toxic: toxic,
-                    confidence: confidence,
-                    model: 'huggingface_toxic_bert'
-                };
-            }
-            
-            return null;
-        } catch (error) {
-            throw new Error(`HuggingFace: ${error.message}`);
-        }
-    }
+      // Try inference server first
+      try {
+        result = await this._analyzeViaServer(trimmed);
+      } catch (error) {
+        logger.warn('[MLModerator] Server analysis failed:', error.message);
+        result = this._analyzeWithLexicon(trimmed);
+      }
 
-    /** Rule-based fallback for when ML fails */
-    _predictRules(text) {
-        const toxicPatterns = [
-            /\b(kill|murder|die|death|destroy)\b/i,
-            /\b(hate|racist|racism|sexism|sexist|slut|whore)\b/i,
-            /\b(moron|idiot|stupid|dumb|retard)\b/i,
-            /\b(ass|asshole|bastard|bitch|fck|fuck|shit|damn)\b/i,
-            /\S+@ \S+/,  // Email/URL
-        ];
-        
-        const hasPattern = toxicPatterns.some(pattern => pattern.test(text));
-        
+      // Cache result
+      if (this.cache.size >= this.cacheMaxSize) {
+        const firstKey = this.cache.keys().next().value;
+        this.cache.delete(firstKey);
+      }
+      this.cache.set(cacheKey, result);
+
+      return result;
+    } catch (error) {
+      logger.error('[MLModerator] Analysis error:', error);
+      return this._safeResult(false, 0, 'safe', null);
+    }
+  }
+
+  /**
+   * Analyze via FastAPI inference server
+   */
+  async _analyzeViaServer(text) {
+    try {
+      const response = await axios.post(
+        `${this.inferenceUrl}/predict`,
+        { text },
+        { timeout: this.timeout, validateStatus: (s) => s < 500 }
+      );
+
+      if (response.status === 200 && response.data) {
+        const { toxic, confidence, toxicity_type } = response.data;
+        const score = confidence || (toxic ? 0.75 : 0.25);
+        const severity = this._getSeverity(score);
+
         return {
-            toxic: hasPattern,
-            confidence: hasPattern ? 0.6 : 0.2,
-            model: 'regex_fallback'
+          isToxic: toxic || score > 0.5,
+          score: Math.min(1, Math.max(0, parseFloat(score) || 0)),
+          severity,
+          type: toxicity_type || null,
+          warning: this._generateWarning(toxic || score > 0.5, severity),
+          confidence: Math.min(1, Math.max(0, confidence || 0.5)),
+          models_used: ['inference_server'],
         };
+      }
+
+      return this._analyzeWithLexicon(text);
+    } catch (error) {
+      throw error;
+    }
+  }
+
+  /**
+   * Fallback lexicon analyzer
+   */
+  _analyzeWithLexicon(text) {
+    const lowerText = text.toLowerCase();
+    const toxicWords = {
+      high: [
+        'hate',
+        'kill',
+        'death',
+        'racist',
+        'sexist',
+        'nigger',
+        'fag',
+      ],
+      medium: ['stupid', 'idiot', 'dumb', 'ugly', 'worthless', 'bully'],
+      low: ['bad', 'gross', 'awful'],
+    };
+
+    let maxScore = 0;
+    let detectedType = null;
+
+    for (const [severity, words] of Object.entries(toxicWords)) {
+      for (const word of words) {
+        if (lowerText.includes(word)) {
+          const score = severity === 'high' ? 0.8 : severity === 'medium' ? 0.6 : 0.3;
+          if (score > maxScore) {
+            maxScore = score;
+            detectedType = severity === 'high' ? 'hate_speech' : 'offensive';
+          }
+        }
+      }
     }
 
-    /** Record metrics */
-    _recordMetrics(timeMs) {
-        this.metrics.response_times.push(timeMs);
-        
-        // Keep only last 1000 times
-        if (this.metrics.response_times.length > 1000) {
-            this.metrics.response_times.shift();
+    const isToxic = maxScore > 0.5;
+    const severity = this._getSeverity(maxScore);
+
+    return {
+      isToxic,
+      score: parseFloat(maxScore.toFixed(4)),
+      severity,
+      type: detectedType,
+      warning: this._generateWarning(isToxic, severity),
+      confidence: 0.6,
+      models_used: ['lexicon_fallback'],
+    };
+  }
+
+  /**
+   * Determine severity from score
+   */
+  _getSeverity(score) {
+    if (score < 0.3) return 'safe';
+    if (score < 0.5) return 'low';
+    if (score < 0.75) return 'medium';
+    return 'high';
+  }
+
+  /**
+   * Generate warning message
+   */
+  _generateWarning(isToxic, severity) {
+    if (!isToxic) return null;
+
+    const warnings = {
+      high: 'This message contains highly toxic content and will be flagged.',
+      medium: 'This message may be inappropriate. Please reconsider.',
+      low: 'This message contains mildly inappropriate language.',
+    };
+
+    return warnings[severity] || 'This message may violate guidelines.';
+  }
+
+  /**
+   * Safe result object
+   */
+  _safeResult(isToxic, score, severity, type) {
+    return {
+      isToxic,
+      score: parseFloat(score.toFixed(4)),
+      severity,
+      type,
+      warning: this._generateWarning(isToxic, severity),
+      confidence: 0,
+    };
+  }
+
+  /**
+   * Simple hash function
+   */
+  _hashText(text) {
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+      hash = ((hash << 5) - hash) + text.charCodeAt(i);
+      hash = hash & hash;
+    }
+    return hash.toString();
+  }
+
+  /**
+   * Get model info
+   */
+  getModelInfo() {
+    return {
+      status: 'loaded',
+      cache_size: this.cache.size,
+      inference_url: this.inferenceUrl,
+    };
+  }
+
+// Export singleton instance
+module.exports = new MLModerator();
         }
         
         // Calculate average

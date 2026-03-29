@@ -1,10 +1,10 @@
 const morgan = require('morgan');
+const logger = require('../utils/logger');
 
 /**
  * Morgan logging configuration for production
  */
 const morganMiddleware = morgan((tokens, req, res) => {
-  const timestamp = new Date().toISOString();
   const method = tokens.method(req, res);
   const url = tokens.url(req, res);
   const status = tokens.status(req, res);
@@ -14,9 +14,22 @@ const morganMiddleware = morgan((tokens, req, res) => {
 
   // Log failed authentications
   if (status >= 400) {
-    console.error(`[${timestamp}] ${method} ${url} | Status: ${status} | User: ${userId} | IP: ${ipAddress} | Time: ${responseTime}ms`);
+    logger.warn('HTTP error response', {
+      method,
+      url,
+      status,
+      userId,
+      ipAddress,
+      responseTime: `${responseTime}ms`
+    });
   } else {
-    console.log(`[${timestamp}] ${method} ${url} | Status: ${status} | User: ${userId} | Time: ${responseTime}ms`);
+    logger.info('HTTP request', {
+      method,
+      url,
+      status,
+      userId,
+      responseTime: `${responseTime}ms`
+    });
   }
 
   return '';
@@ -27,23 +40,23 @@ const morganMiddleware = morgan((tokens, req, res) => {
  */
 const securityLogger = {
   logFailedLogin: (email, ipAddress, reason) => {
-    console.warn(`[SECURITY] Failed login attempt | Email: ${email} | IP: ${ipAddress} | Reason: ${reason} | Time: ${new Date().toISOString()}`);
+    logger.security('Failed login attempt', { email, ipAddress, reason });
   },
 
   logAccountLockout: (userId, email, attempts) => {
-    console.warn(`[SECURITY] Account locked | User: ${userId} | Email: ${email} | Failed attempts: ${attempts} | Time: ${new Date().toISOString()}`);
+    logger.security('Account locked', { userId, email, attempts });
   },
 
   logUnauthorizedAccess: (userId, route, ipAddress) => {
-    console.warn(`[SECURITY] Unauthorized access attempt | User: ${userId} | Route: ${route} | IP: ${ipAddress} | Time: ${new Date().toISOString()}`);
+    logger.security('Unauthorized access attempt', { userId, route, ipAddress });
   },
 
   logSuspiciousActivity: (userId, activity, details) => {
-    console.warn(`[SECURITY] Suspicious activity | User: ${userId} | Activity: ${activity} | Details: ${JSON.stringify(details)} | Time: ${new Date().toISOString()}`);
+    logger.security('Suspicious activity', { userId, activity, details });
   },
 
   logRateLimitViolation: (ipAddress, endpoint, attempts) => {
-    console.warn(`[SECURITY] Rate limit exceeded | IP: ${ipAddress} | Endpoint: ${endpoint} | Attempts: ${attempts} | Time: ${new Date().toISOString()}`);
+    logger.security('Rate limit exceeded', { ipAddress, endpoint, attempts });
   }
 };
 

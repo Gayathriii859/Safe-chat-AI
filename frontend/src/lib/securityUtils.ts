@@ -3,6 +3,9 @@
  * Handles token management, auto-logout, and secure API calls
  */
 
+// Backend URL
+const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL as string) || 'http://localhost:4000';
+
 // Token Storage - Use memory + secure session storage
 const tokenStore: { accessToken: string | null; refreshToken: string | null } = {
   accessToken: null,
@@ -62,7 +65,7 @@ export const secureApiCall = async (url: string, options: RequestInit = {}): Pro
   if (response.status === 401) {
     try {
       // Refresh token endpoint will use cookie automatically
-      const refreshResponse = await fetch('/api/auth/refresh-token', {
+      const refreshResponse = await fetch(`${BACKEND_URL}/api/auth/refresh-token`, {
         method: 'POST',
         credentials: 'include'
       });
@@ -98,7 +101,7 @@ export const secureApiCall = async (url: string, options: RequestInit = {}): Pro
  * Login User
  */
 export const login = async (email: string, password: string): Promise<any> => {
-  const response = await fetch('/api/auth/login', {
+  const response = await fetch(`${BACKEND_URL}/api/auth/login`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -121,7 +124,7 @@ export const login = async (email: string, password: string): Promise<any> => {
  * Register User
  */
 export const register = async (email: string, password: string, name: string): Promise<any> => {
-  const response = await fetch('/api/auth/register', {
+  const response = await fetch(`${BACKEND_URL}/api/auth/register`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -157,7 +160,7 @@ export const logout = async (): Promise<void> => {
  * Verify Email
  */
 export const verifyEmail = async (email: string, token: string): Promise<any> => {
-  const response = await fetch('/api/auth/verify-email', {
+  const response = await fetch(`${BACKEND_URL}/api/auth/verify-email`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'

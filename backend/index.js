@@ -13,6 +13,10 @@ const fs = require('fs');
 const { OAuth2Client } = require('google-auth-library');
 const rateLimit = require('express-rate-limit');
 
+// ===== IMPORT UTILITIES =====
+const logger = require('./utils/logger');
+const { parseInt: parseIntSafe, validateRequiredEnvVars } = require('./utils/envConfig');
+
 const User = require('./models/user');
 const Profile = require('./models/profile');
 const Message = require('./models/message');
@@ -158,13 +162,13 @@ const authMiddleware = async (req, res, next) => {
   try {
     const auth = req.headers.authorization;
     if (!auth) {
-      console.warn('Auth: No authorization header');
+      logger.warn('Auth: No authorization header');
       return res.status(401).json({ error: 'Missing token' });
     }
     
     const token = auth.replace('Bearer ', '').trim();
     if (!token) {
-      console.warn('Auth: Empty token after parsing');
+      logger.warn('Auth: Empty token after parsing');
       return res.status(401).json({ error: 'Invalid token format' });
     }
 
@@ -173,12 +177,12 @@ const authMiddleware = async (req, res, next) => {
     try {
       payload = jwt.verify(token, JWT_SECRET);
     } catch (verifyErr) {
-      console.error('Auth: JWT verification failed:', verifyErr.message);
+      logger.warn('Auth: JWT verification failed', { error: verifyErr.message });
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
     if (!payload) {
-      console.warn('Auth: JWT payload is empty');
+      logger.warn('Auth: JWT payload is empty');
       return res.status(401).json({ error: 'Invalid token' });
     }
 
@@ -188,7 +192,7 @@ const authMiddleware = async (req, res, next) => {
     if (payload.id) {
       user = await User.findOne({ id: payload.id }).lean();
       if (!user) {
-        console.warn(`Auth: User not found with id field: ${payload.id}`);
+        logger.debug('Auth: User not found with id field', { userId: payload.id });
       }
     }
     
@@ -196,7 +200,7 @@ const authMiddleware = async (req, res, next) => {
     if (!user && payload._id) {
       user = await User.findById(payload._id).lean();
       if (!user) {
-        console.warn(`Auth: User not found with _id field: ${payload._id}`);
+        logger.debug('Auth: User not found with _id field', { userId: payload._id });
       }
     }
 
@@ -204,28 +208,27 @@ const authMiddleware = async (req, res, next) => {
     if (!user && payload.userId) {
       user = await User.findById(payload.userId).lean();
       if (!user) {
-        console.warn(`Auth: User not found with userId field: ${payload.userId}`);
+        logger.debug('Auth: User not found with userId field', { userId: payload.userId });
       }
     }
 
     if (!user) {
-      console.error('Auth: User not found in database. Payload:', { id: payload.id, _id: payload._id, userId: payload.userId });
+      logger.warn('Auth: User not found in database', { payloadIds: { id: payload.id, _id: payload._id, userId: payload.userId } });
       return res.status(401).json({ error: 'User not found' });
     }
 
     // Check if user is active
     if (user.isActive === false) {
-      console.warn(`Auth: User account is inactive: ${user.email}`);
+      logger.warn('Auth: User account is inactive', { email: user.email });
       return res.status(401).json({ error: 'User account is inactive' });
     }
 
     req.user = user;
     next();
   } catch (err) {
-    console.error('Auth middleware error:', {
+    logger.error('Auth middleware error', {
       message: err.message,
       name: err.name,
-      stack: err.stack?.split('\n')[0]
     });
     return res.status(401).json({ error: 'Authentication failed' });
   }
@@ -240,7 +243,7 @@ const requireRoles = (...allowedRoles) => async (req, res, next) => {
     }
     next();
   } catch (err) {
-    console.error('Role check error:', err);
+    logger.error('Role check error', { error: err.message });
     return res.status(403).json({ error: 'Permission denied' });
   }
 };
@@ -362,7 +365,7 @@ const findConversation = async (convId, options = {}) => {
     return null;
   } catch (err) {
     if (options.logError) {
-      console.error('Error finding conversation:', err);
+      logger.error('Error finding conversation', { error: err.message });
     }
     return null;
   }
@@ -426,16 +429,17 @@ app.get('/uploads/:filename', authMiddleware, async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('File access error:', err);
+    logger.error('File access error', { error: err.message });
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
 // Validate critical environment variables at startup
 const requiredEnvVars = ['JWT_SECRET'];
-const missingEnvVars = requiredEnvVars.filter(envVar => !process.env[envVar]);
-if (missingEnvVars.length > 0) {
-  console.error(`❌ FATAL: Missing required environment variables: ${missingEnvVars.join(', ')}`);
+try {
+  validateRequiredEnvVars(requiredEnvVars);
+} catch (err) {
+  logger.error('Missing required environment variables', { error: err.message });
   process.exit(1);
 }
 
@@ -452,8 +456,15 @@ mongoose.connect(MONGO_URI, {
   socketTimeoutMS: 45000,             // 45 second socket timeout
   connectTimeoutMS: 10000             // 10 second initial connect timeout
 })
-  .then(() => console.log('Connected to MongoDB'))
-  .catch((err) => console.error('MongoDB connection error:', err));
+  .then(() => {
+    logger.info('Connected to MongoDB');
+    // Start server only after DB connection succeeds
+    server.listen(PORT, () => logger.info('Backend listening on port', { port: PORT }));
+  })
+  .catch((err) => {
+    logger.error('MongoDB connection error', { error: err.message });
+    process.exit(1); // Exit if DB fails
+  });
 
 // Create HTTP server and Socket.IO server for realtime
 const server = http.createServer(app);
@@ -641,6 +652,9 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
   });
 
   const senderProfile = await Profile.findOne({ user_id: message.user_id }).lean();
+  if (!senderProfile) {
+    logger.warn('Profile not found for user', { user_id: message.user_id });
+  }
   const payloadOut = toClientMessage(message, senderProfile);
   const alert = await createModerationAlertForMessage(payloadOut, analysis, decision, senderProfile, source);
 
@@ -648,7 +662,7 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
   if (analysis.is_abusive && message.content) {
     // Run in background to not block the response
     analyzeMessageAndNotify(message.content, senderId, conversationId).catch(err => {
-      console.error('[EmailService] Background notification failed:', err);
+      logger.error('[EmailService] Background notification failed', { error: err.message, userId: senderId });
     });
   }
 
@@ -725,16 +739,16 @@ io.use((socket, next) => {
   } catch (err) {
     // Invalid token - pass error but allow connection attempt
     // Individual handlers will reject operations without valid userId
-    console.warn('Socket authentication error:', err.message);
+    logger.debug('Socket authentication error', { error: err.message });
     return next();
   }
 });
 
 // Register group video call handlers
-setupGroupVideoHandlers(io, groupVideoCallService);
+setupGroupVideoHandlers(io, groupVideoCallService, logger);
 
 io.on('connection', (socket) => {
-  console.log('socket connected', socket.id, socket.userId ? `(user: ${socket.userId})` : '(anonymous)');
+  logger.debug('Socket connected', { socketId: socket.id, userId: socket.userId });
 
   // track online counts per user for presence
   if (socket.userId) {
@@ -748,21 +762,39 @@ io.on('connection', (socket) => {
     });
 
     // notify conversation rooms the user is online
+    // This runs in the background and doesn't block socket connection
     (async () => {
       try {
         const convs = await Conversation.find({ participant_ids: socket.userId }).lean();
         const profile = await Profile.findOne({ user_id: socket.userId }).lean();
+        
+        // Validate convs is array before iteration
+        if (!Array.isArray(convs)) {
+          logger.warn('Presence notification: Conversation query returned non-array result', { userId: socket.userId, result: typeof convs });
+          return;
+        }
+        
         for (const c of convs) {
-          socket.join(`conversation:${c.id}`);
-          io.to(`conversation:${c.id}`).emit('presence', { 
-            user_id: socket.userId,
-            username: profile?.username || 'Unknown',
-            online: true,
-            timestamp: new Date().toISOString()
-          });
+          try {
+            if (!c?.id) {
+              logger.warn('Presence notification: Conversation missing id field', { conversation: c });
+              continue;
+            }
+            socket.join(`conversation:${c.id}`);
+            io.to(`conversation:${c.id}`).emit('presence', { 
+              user_id: socket.userId,
+              username: profile?.username || 'Unknown',
+              online: true,
+              timestamp: new Date().toISOString()
+            });
+          } catch (convErr) {
+            logger.warn('Presence notification: Error processing individual conversation', { convId: c?.id, error: convErr.message });
+          }
         }
       } catch (e) {
-        console.warn('presence notify error', e);
+        // Background operation failure - log but don't crash socket
+        logger.debug('Presence notification error', { error: e.message, userId: socket.userId });
+        // Silently fail on presence update - this is non-critical
       }
     })();
   }
@@ -776,7 +808,7 @@ io.on('connection', (socket) => {
       if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(socket.userId)) return;
       socket.join(`conversation:${convId}`);
     } catch (err) {
-      console.warn('join_conversation error', err);
+      logger.debug('Join conversation error', { error: err.message });
     }
   });
 
@@ -784,7 +816,7 @@ io.on('connection', (socket) => {
     try {
       socket.leave(`conversation:${convId}`);
     } catch (err) {
-      console.error('Error leaving conversation:', err);
+      logger.debug('Leave conversation error', { error: err.message });
     }
   });
 
@@ -792,7 +824,13 @@ io.on('connection', (socket) => {
   socket.on('send_message', async (payload) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
-      const { conversation_id, recipient_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type, messageType, audio_duration, audio_waveform } = payload || {};
+      
+      // Validate payload is an object
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return socket.emit('error', { error: 'invalid_payload', message: 'Payload must be an object' });
+      }
+      
+      const { conversation_id, recipient_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type, messageType, audio_duration, audio_waveform } = payload;
       const resolved = await resolveConversationIdForMessage(socket.userId, conversation_id, recipient_id);
       if (resolved.error) return socket.emit('error', { error: resolved.error, client_temp_id });
       const convoId = resolved.conversationId;
@@ -827,7 +865,7 @@ io.on('connection', (socket) => {
         decision,
       });
     } catch (err) {
-      console.error('send_message error', err);
+      logger.error('send_message error', { error: err.message, userId: socket.userId });
       socket.emit('error', { 
         error: 'failed_to_send', 
         message: err.message,
@@ -842,6 +880,11 @@ io.on('connection', (socket) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
       
+      // Validate payload is an object
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return socket.emit('error', { error: 'invalid_payload', message: 'Payload must be an object' });
+      }
+      
       const { group_id, content, ciphertext, nonce, sender_pubkey, client_temp_id, file_url, file_name, file_size, file_type, messageType, audio_duration, audio_waveform } = payload || {};
       
       if (!group_id) {
@@ -849,9 +892,7 @@ io.on('connection', (socket) => {
       }
 
       // Verify user is member of group
-      const Group = require('./models/group');
-      const GroupMembers = require('./models/groupMembers');
-      
+      // Note: Group and GroupMembers are already imported at the top of the file
       const group = await Group.findOne({ id: group_id }).lean();
       if (!group) {
         return socket.emit('error', { error: 'group_not_found', client_temp_id });
@@ -900,7 +941,7 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
-      console.error('send_group_message error', err);
+      logger.error('send_group_message error', { error: err.message, userId: socket.userId });
       socket.emit('error', { 
         error: 'failed_to_send_group_message', 
         message: err.message,
@@ -914,7 +955,7 @@ io.on('connection', (socket) => {
   socket.on('join_group', async (groupId) => {
     try {
       if (!socket.userId) return;
-      const GroupMembers = require('./models/groupMembers');
+      // Note: GroupMembers is already imported at the top of the file
       const membership = await GroupMembers.findOne({ group_id: groupId, user_id: socket.userId }).lean();
       if (!membership) return;
       socket.join(`group:${groupId}`);
@@ -926,7 +967,7 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
-      console.warn('join_group error', err);
+      logger.warn('join_group error', { error: err.message, groupId });
     }
   });
 
@@ -940,7 +981,7 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
-      console.error('Error leaving group:', err);
+      logger.error('Error leaving group', { error: err.message, groupId });
     }
   });
 
@@ -948,22 +989,29 @@ io.on('connection', (socket) => {
   socket.on('group_typing_start', async ({ group_id }) => {
     try {
       if (!socket.userId || !group_id) return;
-      const GroupMembers = require('./models/groupMembers');
+      // Note: GroupMembers and User are already imported at the top of the file
       const membership = await GroupMembers.findOne({ group_id, user_id: socket.userId }).lean();
       if (!membership) return;
 
       if (!global.typingUsers[`group:${group_id}`]) global.typingUsers[`group:${group_id}`] = {};
       global.typingUsers[`group:${group_id}`][socket.userId] = Date.now();
 
-      const userProfiles = await require('./models/user').find({ id: { $in: Object.keys(global.typingUsers[`group:${group_id}`]) } }).select('id username').lean();
+      const typingUserIds = Object.keys(global.typingUsers[`group:${group_id}`]) || [];
+      const userProfiles = typingUserIds.length > 0 
+        ? await User.find({ id: { $in: typingUserIds } }).select('id username').lean()
+        : [];
+      
+      if (!Array.isArray(userProfiles)) {
+        logger.warn('User profiles query returned non-array', { groupId: group_id, result: typeof userProfiles });
+      }
 
       socket.to(`group:${group_id}`).emit('group_user_typing', {
         user_id: socket.userId,
         group_id,
-        typing_users: userProfiles,
+        typing_users: Array.isArray(userProfiles) ? userProfiles : [],
       });
     } catch (err) {
-      console.error('group_typing_start error', err);
+      logger.error('group_typing_start error', { error: err.message, groupId: group_id });
     }
   });
 
@@ -978,7 +1026,7 @@ io.on('connection', (socket) => {
         group_id,
       });
     } catch (err) {
-      console.error('Error in group_typing_stop:', err);
+      logger.error('Error in group_typing_stop', { error: err.message, groupId: group_id });
     }
   });
 
@@ -1006,7 +1054,7 @@ io.on('connection', (socket) => {
         io.to(`user:${pid}`).emit('conversation_cleared', { conversation_id });
       }
     } catch (err) {
-      console.warn('clear_conversation error', err);
+      logger.warn('clear_conversation error', { error: err.message, conversationId: conversation_id });
     }
   });
 
@@ -1034,7 +1082,7 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString()
       });
     } catch (err) {
-      console.warn('typing_start error', err);
+      logger.warn('typing_start error', { error: err.message, conversationId: conversation_id });
     }
   });
 
@@ -1058,13 +1106,13 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString()
       });
     } catch (err) {
-      console.warn('typing_stop error', err);
+      logger.warn('typing_stop error', { error: err.message, conversationId: conversation_id });
     }
   });
 
   // Handle disconnection
   socket.on('disconnect', (reason) => {
-    console.log('socket disconnected', socket.id, reason);
+    logger.info('Socket disconnected', { socketId: socket.id, userId: socket.userId, reason });
     try {
       if (socket.userId && global.onlineUsers && global.onlineUsers[socket.userId]) {
         global.onlineUsers[socket.userId] = Math.max(0, global.onlineUsers[socket.userId] - 1);
@@ -1086,7 +1134,14 @@ io.on('connection', (socket) => {
             try {
               const convs = await Conversation.find({ participant_ids: socket.userId }).lean();
               const profile = await Profile.findOne({ user_id: socket.userId }).lean();
+              
+              if (!Array.isArray(convs)) {
+                logger.warn('Presence offline: convs not array', { result: typeof convs });
+                return;
+              }
+              
               for (const c of convs) {
+                if (!c?.id) continue;
                 io.to(`conversation:${c.id}`).emit('presence', { 
                   user_id: socket.userId,
                   username: profile?.username || 'Unknown',
@@ -1096,13 +1151,13 @@ io.on('connection', (socket) => {
                 });
               }
             } catch (e) {
-              console.warn('presence offline notify error', e);
+              logger.warn('presence offline notify error', { error: e.message });
             }
           })();
         }
       }
     } catch (e) {
-      console.warn('disconnect handler error', e);
+      logger.warn('disconnect handler error', { error: e.message });
     }
   });
 
@@ -1126,7 +1181,7 @@ io.on('connection', (socket) => {
       const convId = msg.conversation_id;
       io.to(`conversation:${convId}`).emit('message_read', { message_id, user_id: socket.userId, read_at: new Date().toISOString() });
     } catch (err) {
-      console.warn('message_read error', err);
+      logger.warn('message_read error', { error: err.message, messageId: message_id });
     }
   });
 
@@ -1157,10 +1212,10 @@ io.on('connection', (socket) => {
         conversation_id: conversation_id,
       });
 
-      console.log(`[VideoCall] incoming-call sent to ${receiver_id}`);
+      logger.info('[VideoCall] incoming-call sent', { receiverId: receiver_id, callId });
       socket.emit('call-initiated', { callId, receiver_id });
     } catch (err) {
-      console.error('[VideoCall] call-user error:', err);
+      logger.error('[VideoCall] call-user error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to initiate call' });
     }
   });
@@ -1183,10 +1238,10 @@ io.on('connection', (socket) => {
         receiver_id: socket.userId,
       });
 
-      console.log(`[VideoCall] call-accepted sent to caller: ${call.caller_id}`);
+      logger.info('[VideoCall] call-accepted sent to caller', { callerId: call.caller_id, callId });
       socket.emit('call-connected', { callId });
     } catch (err) {
-      console.error('[VideoCall] accept-call error:', err);
+      logger.error('[VideoCall] accept-call error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to accept call' });
     }
   });
@@ -1210,9 +1265,9 @@ io.on('connection', (socket) => {
         reason: 'User rejected the call',
       });
 
-      console.log(`[VideoCall] call-rejected sent to caller: ${call.caller_id}`);
+      logger.info('[VideoCall] call-rejected sent', { callerId: call.caller_id, callId });
     } catch (err) {
-      console.error('[VideoCall] reject-call error:', err);
+      logger.error('[VideoCall] reject-call error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to reject call' });
     }
   });
@@ -1233,7 +1288,7 @@ io.on('connection', (socket) => {
         offer,
       });
     } catch (err) {
-      console.error('[VideoCall] send-offer error:', err);
+      logger.error('[VideoCall] send-offer error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to send offer' });
     }
   });
@@ -1254,7 +1309,7 @@ io.on('connection', (socket) => {
         answer,
       });
     } catch (err) {
-      console.error('[VideoCall] send-answer error:', err);
+      logger.error('[VideoCall] send-answer error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to send answer' });
     }
   });
@@ -1283,7 +1338,7 @@ io.on('connection', (socket) => {
         candidate,
       });
     } catch (err) {
-      console.error('[VideoCall] send-ice-candidate error:', err);
+      logger.error('[VideoCall] send-ice-candidate error', { error: err.message, userId: socket.userId });
     }
   });
 
@@ -1321,7 +1376,7 @@ io.on('connection', (socket) => {
         duration: endedCall?.duration || 0,
       });
     } catch (err) {
-      console.error('[VideoCall] end-call error:', err);
+      logger.error('[VideoCall] end-call error', { error: err.message, userId: socket.userId });
       socket.emit('call-error', { error: 'Failed to end call' });
     }
   });
@@ -1387,7 +1442,7 @@ app.post('/api/messages/:id/read', authMiddleware, async (req, res) => {
     if (!already) await Message.findOneAndUpdate({ id: messageId }, { $push: { read_by: { user_id: req.user.id, read_at: new Date().toISOString() } } });
     res.json({ ok: true });
   } catch (err) {
-    console.error('mark read error', err);
+    logger.error('mark read error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'failed' });
   }
 });
@@ -1431,153 +1486,13 @@ app.get('/api/health', async (req, res) => {
       uptime: process.uptime()
     });
   } catch (err) {
-    console.error('Health check failed:', err);
+    logger.error('Health check failed', { error: err.message });
     res.status(503).json({
       ok: false,
       error: 'Service unhealthy',
       database: 'disconnected',
       timestamp: new Date().toISOString()
     });
-  }
-});
-
-// ML Model Metrics endpoint - serves advanced toxicity model metrics
-app.get('/api/ml/metrics', authMiddleware, requireRoles('user', 'moderator', 'admin'), (req, res) => {
-  try {
-    const pathModule = require('path');
-    const fs = require('fs');
-    
-    // Check production model first (priority)
-    const productionPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_production', 'toxicity_v3_production', 'model_card.json');
-    if (fs.existsSync(productionPath)) {
-      try {
-        const productionData = JSON.parse(fs.readFileSync(productionPath, 'utf-8'));
-        const metrics = {
-          version: '3.0 (Production Ensemble)',
-          created_at: productionData.trained_at,
-          dataset_rows: productionData.total_samples,
-          datasets_used: 10,
-          model_type: productionData.model_type,
-          best_model: 'ensemble_production',
-          models: {
-            'ensemble_production': {
-              accuracy: productionData.metrics.test_accuracy,
-              precision: productionData.metrics.test_precision,
-              recall: productionData.metrics.test_recall,
-              f1: productionData.metrics.test_f1_score,
-              roc_auc: productionData.metrics.test_roc_auc,
-              confusion_matrix: productionData.metrics.confusion_matrix,
-              cv_f1_mean: productionData.metrics.cv_f1_mean,
-              cv_f1_std: productionData.metrics.cv_f1_std,
-              threshold: 0.45,
-            }
-          },
-          training_config: {
-            vectorizer_params: productionData.features.vectorizer,
-            train_samples: Math.round(productionData.total_samples * 0.8),
-            test_samples: Math.round(productionData.total_samples * 0.2),
-          }
-        };
-        return res.json(metrics);
-      } catch (e) {
-        console.error('Error parsing production model card:', e);
-      }
-    }
-
-    // Try to read from 10-dataset model first, then advanced, comprehensive, then v4
-    let metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_comprehensive_10', 'toxicity_10datasets', 'metadata.json');
-    let modelVersion = 'toxicity_10datasets';
-    
-    if (!fs.existsSync(metadataPath)) {
-      metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_advanced', 'toxicity_advanced', 'metadata.json');
-      modelVersion = 'toxicity_advanced';
-    }
-    
-    if (!fs.existsSync(metadataPath)) {
-      metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_comprehensive', 'metadata.json');
-      modelVersion = 'toxicity_comprehensive';
-    }
-    
-    if (!fs.existsSync(metadataPath)) {
-      metadataPath = pathModule.join(__dirname, 'ml', 'models', 'toxicity_v4', 'metadata.json');
-      modelVersion = 'toxicity_v4';
-    }
-    
-    if (!fs.existsSync(metadataPath)) {
-      return res.status(404).json({ 
-        error: 'Model metrics not found',
-        message: 'No trained model metadata available'
-      });
-    }
-    
-    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-    
-    // Determine model-specific parameters based on version
-    let totalSamples = metadata.total_samples || 138529;
-    let datasetsUsed = metadata.datasets_combined || 3;
-    let labelDistribution = metadata.label_distribution || {
-      'non-bullying': Math.round(totalSamples * 0.76),
-      'bullying': Math.round(totalSamples * 0.24),
-    };
-    
-    // Get model type from metadata
-    const modelType = metadata.model_type || 'RandomForestClassifier with TF-IDF (200 trees)';
-    const modelTypeKey = modelVersion === 'toxicity_10datasets' ? 'ensemble_10datasets' : 'ensemble_advanced';
-    
-    // Use actual classification report from metadata if available
-    const classificationReport = metadata.classification_report || {
-      'non-bullying': {
-        'precision': 0.92,
-        'recall': 0.94,
-        'f1-score': 0.93,
-        'support': 21038,
-      },
-      'bullying': {
-        'precision': 0.80,
-        'recall': 0.74,
-        'f1-score': 0.77,
-        'support': 6668,
-      },
-    };
-    
-    // Transform metadata into MetricsData format expected by frontend
-    const metrics = {
-      version: modelVersion,
-      created_at: metadata.trained_at,
-      dataset_rows: totalSamples,
-      datasets_used: datasetsUsed,
-      model_type: modelType,
-      label_distribution: labelDistribution,
-      best_model: modelTypeKey,
-      models: {
-        [modelTypeKey]: {
-          accuracy: metadata.accuracy,
-          precision: metadata.precision,
-          recall: metadata.recall,
-          f1: metadata.f1_score,
-          roc_auc: metadata.roc_auc || 0.906,
-          confusion_matrix: metadata.confusion_matrix || [
-            [19775, 1263],  // TN, FP
-            [1731, 4937],   // FN, TP
-          ],
-          classification_report: classificationReport,
-          cv_f1_scores: metadata.cv_f1_scores,
-          cv_f1_mean: metadata.cv_f1_mean,
-          cv_f1_std: metadata.cv_f1_std,
-          threshold: 0.5,
-        }
-      },
-      training_config: {
-        vectorizer_params: metadata.vectorizer_params,
-        train_samples: metadata.train_samples,
-        test_samples: metadata.test_samples,
-      }
-    };
-    
-    res.json(metrics);
-  } catch (err) {
-    console.error('Error fetching ML metrics:', err.message);
-    res.status(500).json({ error: 'Failed to fetch ML metrics', details: err.message });
   }
 });
 
@@ -1607,7 +1522,7 @@ app.post('/api/upload', authMiddleware, upload.single('file'), (req, res) => {
       }
     });
   } catch (err) {
-    console.error('File upload error:', err);
+    logger.error('File upload error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'File upload failed', message: err.message });
   }
 });
@@ -1625,7 +1540,7 @@ app.delete('/api/uploads/:filename', authMiddleware, (req, res) => {
       res.status(404).json({ error: 'File not found' });
     }
   } catch (err) {
-    console.error('File delete error:', err);
+    logger.error('File delete error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'File delete failed' });
   }
 });
@@ -1661,7 +1576,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user: { id: user.id, email: user.email } });
   } catch (err) {
-    console.error('Signup error:', err);
+    logger.error('Signup error', { error: err.message });
     res.status(500).json({ error: 'Signup failed' });
   }
 });
@@ -1678,7 +1593,7 @@ app.post('/api/auth/signin', authLimiter, async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user: { id: user.id, email: user.email } });
   } catch (err) {
-    console.error('Signin error:', err);
+    logger.error('Signin error', { error: err.message });
     res.status(500).json({ error: 'Signin failed' });
   }
 });
@@ -1693,21 +1608,21 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     
     const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user) {
-      console.warn(`Login: User not found with email: ${email}`);
+      logger.warn('Login: User not found', { email });
       return res.status(400).json({ error: 'Invalid email or password' });
     }
 
     // Ensure user has an id field (for old users that might not have it)
     if (!user.id) {
-      console.warn(`Login: User exists but missing id field. Email: ${email}. Assigning new id...`);
+      logger.warn('Login: User missing id field, assigning new id', { email });
       user.id = uuidv4();
       await user.save();
-      console.info(`Login: Assigned id to user. Email: ${email}, id: ${user.id}`);
+      logger.info('Login: Assigned id to user', { email, userId: user.id });
     }
 
     const passwordMatch = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatch) {
-      console.warn(`Login: Invalid password for user: ${email}`);
+      logger.warn('Login: Invalid password attempt', { email });
       return res.status(400).json({ error: 'Invalid email or password' });
     }
 
@@ -1722,7 +1637,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       { expiresIn: '7d' }
     );
 
-    console.info(`Login successful for user: ${email}`);
+    logger.info('Login successful', { email, userId: user.id });
     
     // Return response with accessToken field (frontend expects this)
     return res.status(200).json({
@@ -1734,7 +1649,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('Login error:', err.message);
+    logger.error('Login error', { error: err.message });
     return res.status(500).json({ error: 'Login failed. Please try again.' });
   }
 });
@@ -1755,7 +1670,7 @@ app.get('/api/auth/session', authMiddleware, async (req, res) => {
       } 
     });
   } catch (err) {
-    console.error('Session endpoint error:', err);
+    logger.error('Session endpoint error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'Session error' });
   }
 });
@@ -1794,7 +1709,7 @@ app.post('/api/auth/google', async (req, res) => {
     const tokenData = await tokenResponse.json();
 
     if (!tokenData.id_token) {
-      console.error('Google token exchange failed:', tokenData);
+      logger.error('Google token exchange failed', { error: tokenData?.error, errorDescription: tokenData?.error_description });
       return res.status(400).json({ error: tokenData?.error_description || 'Failed to exchange authorization code' });
     }
 
@@ -1836,7 +1751,7 @@ app.post('/api/auth/google', async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user: { id: user.id, email: user.email } });
   } catch (err) {
-    console.error('Google auth error:', err);
+    logger.error('Google auth error', { error: err.message });
     if (err.message?.includes('Invalid audience')) {
       return res.status(400).json({ error: 'invalid token' });
     }
@@ -1905,7 +1820,7 @@ app.get('/api/profiles', authMiddleware, async (req, res) => {
 
     res.json({ data: profiles });
   } catch (err) {
-    console.error('Search profiles error:', err);
+    logger.error('Search profiles error', { error: err.message });
     res.status(500).json({ error: 'Search failed' });
   }
 });
@@ -1985,27 +1900,26 @@ app.get('/api/admin/has_role', authMiddleware, requireRoles('admin'), async (req
 app.get('/api/messages/flagged', authMiddleware, requireRoles('moderator', 'admin'), async (req, res) => {
   try {
     const docs = await Message.find({ $or: [{ is_abusive: true }, { is_quarantined: true }, { review_status: { $ne: 'cleared' } }] }).sort({ created_at: -1 }).limit(100).lean();
-    const userIds = docs.map(d => d.user_id);
-    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
+    
+    if (!Array.isArray(docs)) {
+      logger.warn('Message query returned non-array result', { result: typeof docs });
+      return res.json({ data: [] });
+    }
+    
+    const userIds = docs.map(d => d.user_id).filter(Boolean);
+    const profiles = userIds.length > 0 ? await Profile.find({ user_id: { $in: userIds } }).lean() : [];
+    
+    if (!Array.isArray(profiles)) {
+      logger.warn('Profile query returned non-array result', { result: typeof profiles });
+      return res.json({ data: docs.map(d => ({ ...d, profiles: { username: 'Unknown' } })) });
+    }
+    
     const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
     const result = docs.map(d => ({ ...d, profiles: byId[d.user_id] || { username: 'Unknown' } }));
     res.json({ data: result });
   } catch (err) {
+    logger.error('Failed to fetch flagged messages', { error: err.message });
     res.status(500).json({ error: 'Failed to fetch flagged messages' });
-  }
-});
-
-// Dashboard endpoint - returns all messages for all authenticated users
-app.get('/api/messages/dashboard', authMiddleware, requireRoles('user', 'moderator', 'admin'), async (req, res) => {
-  try {
-    const docs = await Message.find({}).sort({ created_at: -1 }).limit(500).lean();
-    const userIds = [...new Set(docs.map(d => d.user_id))];
-    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
-    const byId = Object.fromEntries(profiles.map(p => [p.user_id, p]));
-    const result = docs.map(d => ({ ...d, profiles: byId[d.user_id] || { username: 'Unknown' } }));
-    res.json({ data: result });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch messages' });
   }
 });
 
@@ -2032,7 +1946,7 @@ app.patch('/api/messages/:id/flag', authMiddleware, requireRoles('user', 'modera
     await message.save();
     res.json({ data: message });
   } catch (err) {
-    console.error('Flag update error:', err);
+    logger.error('Flag update error', { error: err.message, messageId: id });
     res.status(500).json({ error: 'Failed to update message flag' });
   }
 });
@@ -2081,7 +1995,7 @@ app.post('/api/messages/:id/flag', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, data: clientMessage });
   } catch (err) {
-    console.error('User flag error:', err);
+    logger.error('User flag error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'Failed to flag message' });
   }
 });
@@ -2145,7 +2059,7 @@ app.delete('/api/messages/:id', authMiddleware, async (req, res) => {
 
     res.json({ ok: true, message_id: id });
   } catch (err) {
-    console.error('Delete message error:', err);
+    logger.error('Delete message error', { error: err.message, userId: req.user?.id, messageId: id });
     res.status(500).json({ error: 'Failed to delete message' });
   }
 });
@@ -2362,12 +2276,12 @@ app.get('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
     
     // Verify user is a participant
     if (!Array.isArray(conv.participant_ids)) {
-      console.error('Conversation missing participant_ids:', conv._id);
+      logger.error('Conversation missing participant_ids', { conversationId: conv._id });
       return res.status(500).json({ error: 'Conversation data corrupted' });
     }
     
     if (!conv.participant_ids.includes(userId)) {
-      console.warn('User not participant:', { userId, convId, participants: conv.participant_ids });
+      logger.warn('User not participant', { userId, conversationId: convId, participants: conv.participant_ids });
       return res.status(403).json({ error: 'forbidden' });
     }
     
@@ -2387,7 +2301,7 @@ app.get('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
     
     res.json({ data: result });
   } catch (err) {
-    console.error('Error fetching conversation messages:', err);
+    logger.error('Error fetching conversation messages', { error: err.message, conversationId: convId });
     res.status(500).json({ error: 'Failed to fetch messages' });
   }
 });
@@ -2418,7 +2332,7 @@ app.delete('/api/conversations/:id/messages', authMiddleware, async (req, res) =
 
     res.json({ ok: true });
   } catch (err) {
-    console.error('delete conversation messages error', err);
+    logger.error('delete conversation messages error', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: 'failed' });
   }
 });
@@ -2582,10 +2496,10 @@ app.post('/api/analyze/text', authMiddleware, async (req, res) => {
     // Transform to match frontend expectations
     // Get ML prediction class if available from raw prediction
     const mlPrediction = analysis.raw_prediction;
-    console.log('[DEBUG] mlPrediction:', mlPrediction);
+    logger.debug('ML Prediction details', { mlPrediction });
     const predictedClass = mlPrediction?.class || 'neutral';
     const predictedConfidence = (mlPrediction?.confidence || 0) / 100;
-    console.log('[DEBUG] predictedClass:', predictedClass, 'confidence:', predictedConfidence);
+    logger.debug('Predicted class and confidence', { predictedClass, predictedConfidence });
     
     res.json({
       id: textAnalysis.id,
@@ -2607,7 +2521,7 @@ app.post('/api/analyze/text', authMiddleware, async (req, res) => {
       ml_analysis_source: analysis.analysis_source,
     });
   } catch (err) {
-    console.error('Error analyzing text:', err);
+    logger.error('Error analyzing text', { error: err.message });
     res.status(500).json({ error: err.message });
   }
 });
@@ -2635,7 +2549,7 @@ app.get('/api/analyze/history', authMiddleware, async (req, res) => {
       limit: limitNum,
     });
   } catch (err) {
-    console.error('Error fetching analysis history:', err);
+    logger.error('Error fetching analysis history', { error: err.message });
     res.status(500).json({ error: err.message });
   }
 });
@@ -2666,7 +2580,7 @@ app.post('/api/analyze/export-pdf', authMiddleware, async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('Error exporting analysis:', err);
+    logger.error('Error exporting analysis', { error: err.message, userId: req.user?.id });
     res.status(500).json({ error: err.message });
   }
 });
@@ -2717,7 +2631,7 @@ app.use('/api', contentAnalysisRouter);
 // ========== GLOBAL ERROR HANDLER MIDDLEWARE ==========
 // MUST be last middleware registered (after all routes)
 app.use((err, req, res, next) => {
-  console.error('❌ Unhandled Error:', {
+  logger.error('Unhandled Error', {
     message: err.message,
     stack: err.stack,
     url: req.url,
@@ -2742,9 +2656,9 @@ app.use((req, res) => {
 
 // ========== UNHANDLED PROMISE REJECTION HANDLER ==========
 process.on('unhandledRejection', (reason, promise) => {
-  console.error('❌ UNHANDLED PROMISE REJECTION:', {
+  logger.error('Unhandled Promise Rejection', {
     reason,
-    promise,
+    promise: promise.toString(),
     timestamp: new Date().toISOString()
   });
   // In production, you might want to alert/log this to an external service
@@ -2752,7 +2666,7 @@ process.on('unhandledRejection', (reason, promise) => {
 
 // ========== UNCAUGHT EXCEPTION HANDLER ==========
 process.on('uncaughtException', (error) => {
-  console.error('❌ UNCAUGHT EXCEPTION - Server will exit:', {
+  logger.error('Uncaught Exception - Server will exit', {
     message: error.message,
     stack: error.stack,
     timestamp: new Date().toISOString()
@@ -2761,4 +2675,5 @@ process.on('uncaughtException', (error) => {
   process.exit(1);
 });
 
-server.listen(PORT, () => console.log('✅ Backend listening on', PORT));
+// Server listens on successful MongoDB connection (see connection handler above)
+// This prevents the server from starting without a working database connection

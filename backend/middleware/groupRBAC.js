@@ -58,19 +58,11 @@ const verifyGroupMembership = async (req, res, next) => {
       });
     }
 
-    // Check if user is a member (try both id formats for backward compatibility)
+    // Check if user is a member (use UUID id)
     let membership = await GroupMembers.findOne({
       groupId: group._id,
       userId: userId
     });
-    
-    // Fallback: if not found and userId is UUID, try with ObjectId
-    if (!membership && req.user?.id) {
-      membership = await GroupMembers.findOne({
-        groupId: group._id,
-        userId: req.user._id
-      });
-    }
 
     if (!membership) {
       return res.status(403).json({

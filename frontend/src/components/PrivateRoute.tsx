@@ -104,7 +104,7 @@ export const PublicRoute: React.FC<{
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/chat" replace />;
   }
 
   return <>{children}</>;

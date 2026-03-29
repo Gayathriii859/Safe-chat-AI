@@ -2,11 +2,14 @@
  * Centralized Error Handling Middleware
  */
 
+const logger = require('../utils/logger');
+
 const errorHandler = (err, req, res, next) => {
-  console.error('Error:', {
+  logger.error('Error in request', {
     message: err.message,
-    stack: err.stack,
-    timestamp: new Date().toISOString()
+    name: err.name,
+    path: req.path,
+    method: req.method
   });
 
   // Mongoose validation error

@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const groupManagementService = require('../services/groupManagement');
 const { ROLES } = require('../models/groupMembers');
+const Message = require('../models/message');
+const Group = require('../models/group');
 const {
   verifyGroupMembership,
   requireOwner,
@@ -54,7 +56,7 @@ const {
 router.post('/create', async (req, res) => {
   try {
     // 1. Validate authentication
-    const userId = req.user?._id;
+    const userId = req.user?.id;
     if (!userId) {
       return res.status(401).json(
         formatErrorResponse('UNAUTHORIZED', 'Authentication required. Please sign in.')
@@ -193,8 +195,6 @@ router.get('/search', async (req, res) => {
         formatSuccessResponse([], 'No search query provided')
       );
     }
-
-    const Group = require('../models/group');
     
     // Search groups by name or description using case-insensitive regex
     const groups = await Group.find({
@@ -267,7 +267,7 @@ router.post('/:groupId/add-member',
   async (req, res) => {
     try {
       const { userId } = req.body;
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       if (!userId) {
@@ -329,7 +329,7 @@ router.delete('/:groupId/remove-member',
   async (req, res) => {
     try {
       const { userId } = req.body;
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       if (!userId) {
@@ -390,7 +390,7 @@ router.patch('/:groupId/make-admin',
   async (req, res) => {
     try {
       const { userId } = req.body;
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       if (!userId) {
@@ -450,7 +450,7 @@ router.patch('/:groupId/remove-admin',
   async (req, res) => {
     try {
       const { userId } = req.body;
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       if (!userId) {
@@ -518,7 +518,7 @@ router.patch('/:groupId/transfer-ownership',
   async (req, res) => {
     try {
       const { userId, roleAfterTransfer } = req.body;
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       if (!userId) {
@@ -577,8 +577,8 @@ router.post('/:groupId/leave',
   async (req, res) => {
     try {
       const groupId = req.params.groupId;
-      // Use UUID id for consistency, or MongoDB _id for backward compatibility
-      const userId = req.user.id || req.user._id;
+      // Use UUID id for consistency
+      const userId = req.user.id;
       const userRole = req.memberData.role;
 
       // Owner cannot leave without transferring ownership
@@ -644,7 +644,7 @@ router.get('/:groupId/members', verifyGroupMembership, async (req, res) => {
  */
 router.get('/user/my-groups', async (req, res) => {
   try {
-    const userId = req.user?._id;
+    const userId = req.user?.id;
 
     if (!userId) {
       return res.status(401).json(
@@ -735,7 +735,6 @@ router.put('/:groupId',
         );
       }
 
-      const Group = require('../models/group');
       const updatedGroup = await Group.findOneAndUpdate(
         { id: groupId },
         {
@@ -781,7 +780,7 @@ router.delete('/:groupId',
   requireOwner,
   async (req, res) => {
     try {
-      const performingUserId = req.user._id;
+      const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
 
       const result = await groupManagementService.deleteGroup(
@@ -830,8 +829,7 @@ router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
     const skip = (page - 1) * limit;
 
-    const Message = require('../models/message');
-
+    // Fetch messages
     const messages = await Message.find({ group_id: groupId })
       .sort({ created_at: -1 })
       .skip(skip)
@@ -840,10 +838,22 @@ router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
 
     const total = await Message.countDocuments({ group_id: groupId });
 
+    // Fetch user profiles for message authors
+    const userIds = messages.map(m => m.user_id).filter(Boolean);
+    const Profile = require('../models/profile');
+    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
+    const profilesById = Object.fromEntries(profiles.map(p => [p.user_id, p]));
+
+    // Add profile data to messages
+    const messagesWithProfiles = messages.reverse().map(m => ({
+      ...m,
+      profiles: profilesById[m.user_id] || { username: 'Unknown' }
+    }));
+
     return res.status(200).json(
       formatSuccessResponse(
         {
-          messages: messages.reverse(), // Reverse to show chronological order
+          messages: messagesWithProfiles,
           pagination: {
             page,
             limit,

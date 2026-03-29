@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "build": "echo 'Nothing to build for Node.js backend' && exit 0"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

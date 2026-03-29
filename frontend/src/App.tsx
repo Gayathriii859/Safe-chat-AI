@@ -10,9 +10,7 @@ import { useState, useEffect, useRef } from "react";
 import Landing from "./pages/Landing";
 import Chat from "./pages/Chat";
 import Auth from "./pages/Auth";
-import Dashboard from "./pages/Dashboard";
 import UserActivityDashboard from "./pages/UserActivityDashboard";
-import MLMetrics from "./pages/MLMetrics";
 import AnalyzePage from "./pages/AnalyzePage";
 import ContentAnalyzer from "./components/ContentAnalyzer";
 import ModeratorPanel from "./pages/ModeratorPanel";
@@ -54,7 +52,7 @@ function VideoCallPageWrapper() {
           create = mod.io || mod.default;
         }
 
-        const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
+        const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:4000';
         socketRef.current = create(BACKEND_URL, {
           auth: { token },
           reconnection: true,
@@ -116,8 +114,6 @@ const routes = [
       { path: '/video-call', element: <VideoCallPageWrapper /> },
       { path: '/video-call/:roomId', element: <VideoCallPageWrapper /> },
       { path: '/auth', element: <Auth /> },
-      { path: '/dashboard', element: <Dashboard /> },
-      { path: '/ml-metrics', element: <MLMetrics /> },
       { path: '/analyze', element: <AnalyzePage /> },
       { path: '/content-analyzer', element: <ContentAnalyzer /> },
       { path: '/moderator', element: <ModeratorPanel /> },
