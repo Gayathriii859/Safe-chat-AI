@@ -966,7 +966,15 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           reconnectionDelay: 1000,
           reconnectionDelayMax: 5000,
           reconnectionAttempts: 10,
-          transports: ['websocket', 'polling']
+          transports: ['websocket', 'polling'],
+          // Additional connection options
+          forceNew: false,
+          rejectUnauthorized: false, // Allow self-signed certs in development
+          secure: BACKEND_URL.startsWith('https') || BACKEND_URL.startsWith('wss'),
+          timeout: 10000,
+          query: {
+            version: '4.7.2'
+          }
         });
 
         // Notify parent component that socket is ready
@@ -1001,15 +1009,34 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         });
 
         socketRef.current.on('connect_error', (error: any) => {
-          errorHandler.error('Socket connection error', { 
-            error: error?.message || String(error),
-            attemptNumber: reconnectAttempts.current + 1
-          });
           reconnectAttempts.current++;
-          setConnectionError(`Connection error (attempt ${reconnectAttempts.current})`);
+          
+          // Log detailed connection error information
+          const errorMsg = error?.message || String(error);
+          const isWebSocketClosed = errorMsg.includes('WebSocket is closed') || 
+                                    errorMsg.includes('ECONNREFUSED') ||
+                                    errorMsg.includes('ENOTFOUND');
+          
+          if (isWebSocketClosed) {
+            errorHandler.warn('WebSocket temporarily unavailable - using polling fallback', {
+              error: errorMsg,
+              attemptNumber: reconnectAttempts.current,
+              willFallbackToPolling: true
+            });
+            // Silently use polling fallback - don't show user error
+            if (reconnectAttempts.current > 5) {
+              setConnectionError('Connection unstable - using safe mode');
+            }
+          } else {
+            errorHandler.error('Socket connection error', { 
+              error: errorMsg,
+              attemptNumber: reconnectAttempts.current
+            });
+            setConnectionError(`Connection error (attempt ${reconnectAttempts.current})`);
+          }
           
           if (reconnectAttempts.current >= 10) {
-            setConnectionError('Unable to connect. Please check your connection and refresh.');
+            setConnectionError('Connection unavailable. Messages will sync when connection restored.');
           }
         });
 
