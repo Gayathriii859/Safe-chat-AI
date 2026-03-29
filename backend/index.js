@@ -36,6 +36,7 @@ const { analyzeMessageAndNotify } = require('./services/toxicMessageHandler');
 const VideoCallingService = require('./services/videoCalling');
 const GroupVideoCalling = require('./services/groupVideoCalling');
 const setupGroupVideoHandlers = require('./socketHandlers/groupVideoHandlers');
+const { registerVideoCallHandlers } = require('./socketHandlers/videoCallHandlers');
 
 const app = express();
 
@@ -746,6 +747,9 @@ io.use((socket, next) => {
 
 // Register group video call handlers
 setupGroupVideoHandlers(io, groupVideoCallService, logger);
+
+// Register 1-to-1 video call handlers
+registerVideoCallHandlers(io);
 
 io.on('connection', (socket) => {
   logger.debug('Socket connected', { socketId: socket.id, userId: socket.userId });
