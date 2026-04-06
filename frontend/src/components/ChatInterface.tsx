@@ -11,6 +11,7 @@ import AudioPlayer from './AudioPlayer';
 import VoiceRecorder from './VoiceRecorder';
 import ToxicityDisplay from './ToxicityDisplay';
 import UserProfileModal from './UserProfileModal';
+import AddMemberModal from './AddMemberModal';
 import { MessageGroup, useMessageGroups } from './MessageGroup';
 import { VideoCallButton } from './VideoCallButton';
 import { analyzeMessage } from '../lib/ml-analyzer';
@@ -3295,35 +3296,19 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       )}
 
       {/* Add Member Modal */}
-      {showAddMemberModal && selectedGroupDetails && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-lg shadow-xl max-w-md w-full">
-            <div className="p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-bold">Add Member</h2>
-                <button
-                  onClick={() => setShowAddMemberModal(false)}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  ✕
-                </button>
-              </div>
-              
-              <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 p-3 rounded text-sm text-blue-800 dark:text-blue-200 mb-4">
-                Use the Group Details modal member list. Search for existing members and add them individually.
-              </div>
-              
-              <div className="flex gap-2 justify-end">
-                <Button
-                  variant="outline"
-                  onClick={() => setShowAddMemberModal(false)}
-                >
-                  Close
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {selectedGroupDetails && (
+        <AddMemberModal
+          groupId={selectedGroupDetails.id}
+          isOpen={showAddMemberModal}
+          onClose={() => setShowAddMemberModal(false)}
+          onMemberAdded={() => {
+            setShowAddMemberModal(false);
+            if (selectedGroupDetails?.id) {
+              fetchGroupDetails(selectedGroupDetails.id);
+            }
+          }}
+          currentMembers={(selectedGroupDetails?.members || []).map(m => m.user_id || m.userId)}
+        />
       )}
         </>
       )}

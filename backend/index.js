@@ -29,7 +29,9 @@ const ToxicFlaggedMessage = require('./models/toxic_flagged_message');
 const Group = require('./models/group');
 const { GroupMembers } = require('./models/groupMembers');
 const groupsRouter = require('./routes/groups');
+const conversationsRouter = require('./routes/conversations');
 const toxicityAlertsRouter = require('./routes/toxicityAlerts');
+const usersRouter = require('./routes/users');
 const contentAnalysisRouter = require('./routes/contentAnalysis');
 const { analyzeText, analysisFromClientPayload, deriveModerationDecision } = require('./moderation');
 const { analyzeMessageAndNotify } = require('./services/toxicMessageHandler');
@@ -37,6 +39,8 @@ const VideoCallingService = require('./services/videoCalling');
 const GroupVideoCalling = require('./services/groupVideoCalling');
 const setupGroupVideoHandlers = require('./socketHandlers/groupVideoHandlers');
 const { registerVideoCallHandlers } = require('./socketHandlers/videoCallHandlers');
+const messageService = require('./utils/messageService');
+const messagesRouter = require('./routes/messages');
 
 const app = express();
 
@@ -77,7 +81,7 @@ app.use(cors({
     }
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
   maxAge: 3600
@@ -490,6 +494,10 @@ const io = new IOServer(server, {
   },
   transports: ['websocket', 'polling']
 });
+
+// ===== MAKE IO GLOBALLY ACCESSIBLE FOR ROUTES =====
+// This allows routes to emit system messages and real-time updates
+global.io = io;
 
 // Track online users and typing status
 if (!global.onlineUsers) global.onlineUsers = {};
@@ -1111,6 +1119,100 @@ io.on('connection', (socket) => {
       });
     } catch (err) {
       logger.warn('typing_stop error', { error: err.message, conversationId: conversation_id });
+    }
+  });
+
+  // ===== MESSAGE REACTIONS =====
+  socket.on('message_reaction', async (data) => {
+    try {
+      const { messageId, emoji, conversationId, groupId, action = 'add' } = data;
+      if (!socket.userId || !messageId || !emoji) return;
+
+      let updatedMessage;
+      if (action === 'remove') {
+        updatedMessage = await messageService.removeReaction(messageId, socket.userId, emoji);
+      } else {
+        updatedMessage = await messageService.addReaction(messageId, socket.userId, emoji);
+      }
+
+      const roomId = groupId ? `group:${groupId}` : `conversation:${conversationId}`;
+      io.to(roomId).emit('message_reaction_updated', {
+        messageId,
+        reactions: updatedMessage.reactions,
+        action,
+        userId: socket.userId,
+        emoji
+      });
+
+      logger.debug('Message reaction updated', { messageId, action, emoji, userId: socket.userId });
+    } catch (err) {
+      logger.error('message_reaction error', { error: err.message });
+      socket.emit('error', { error: 'Failed to add reaction' });
+    }
+  });
+
+  // ===== MESSAGE READ RECEIPT =====
+  socket.on('message_read', async (data) => {
+    try {
+      const { messageId, conversationId, groupId } = data;
+      if (!socket.userId || !messageId) return;
+
+      await messageService.markMessageAsRead(messageId, socket.userId);
+
+      const roomId = groupId ? `group:${groupId}` : `conversation:${conversationId}`;
+      io.to(roomId).emit('message_read_receipt', {
+        messageId,
+        userId: socket.userId,
+        readAt: new Date().toISOString()
+      });
+    } catch (err) {
+      logger.warn('message_read error', { error: err.message });
+    }
+  });
+
+  // ===== MESSAGE EDIT =====
+  socket.on('message_edit', async (data) => {
+    try {
+      const { messageId, newContent, conversationId, groupId } = data;
+      if (!socket.userId || !messageId || !newContent) return;
+
+      const updatedMessage = await messageService.editMessage(messageId, socket.userId, newContent);
+
+      const roomId = groupId ? `group:${groupId}` : `conversation:${conversationId}`;
+      io.to(roomId).emit('message_edited', {
+        messageId,
+        newContent,
+        isEdited: true,
+        editedAt: updatedMessage.editedAt,
+        editCount: updatedMessage.editHistory ? updatedMessage.editHistory.length : 0
+      });
+
+      logger.debug('Message edited', { messageId, userId: socket.userId });
+    } catch (err) {
+      logger.error('message_edit error', { error: err.message });
+      socket.emit('error', { error: err.message || 'Failed to edit message' });
+    }
+  });
+
+  // ===== MESSAGE DELETE =====
+  socket.on('message_delete', async (data) => {
+    try {
+      const { messageId, conversationId, groupId, isAdmin = false } = data;
+      if (!socket.userId || !messageId) return;
+
+      const deletedMessage = await messageService.deleteMessage(messageId, socket.userId, isAdmin);
+
+      const roomId = groupId ? `group:${groupId}` : `conversation:${conversationId}`;
+      io.to(roomId).emit('message_deleted', {
+        messageId,
+        deletedAt: deletedMessage.deletedAt,
+        deletedBy: socket.userId
+      });
+
+      logger.debug('Message deleted', { messageId, userId: socket.userId });
+    } catch (err) {
+      logger.error('message_delete error', { error: err.message });
+      socket.emit('error', { error: err.message || 'Failed to delete message' });
     }
   });
 
@@ -1736,14 +1838,23 @@ app.post('/api/auth/google', async (req, res) => {
 
     if (!user) {
       // New user - create account
+      const googleName = payload.name || googleEmail.split('@')[0];
+      let username = googleName.replace(/\s+/g, '_').toLowerCase();
+      
+      // Ensure username is unique
+      let usernameExists = await User.findOne({ username });
+      if (usernameExists) {
+        username = `${username}_${Date.now().toString().slice(-6)}`;
+      }
+
       user = await User.create({
         id: uuidv4(),
         email: googleEmail,
+        username,
         passwordHash: null, // No password for OAuth users
       });
 
       // Create profile with username from Google name
-      const username = payload.name?.replace(/\s+/g, '_').toLowerCase() || googleEmail.split('@')[0];
       await Profile.create({
         user_id: user.id,
         username,
@@ -1897,6 +2008,100 @@ app.get('/api/admin/has_role', authMiddleware, requireRoles('admin'), async (req
   const profile = await Profile.findOne({ user_id: _user_id }).lean();
   const has = profile?.roles?.includes(_role) || false;
   res.json({ has });
+});
+
+// ===== USER SEARCH ENDPOINT FOR GROUP MEMBER ADDITION =====
+/**
+ * GET /api/users/search
+ * Search for users to add to groups
+ * 
+ * Query params:
+ *   - q (string, required): Search query (username, email, or user ID)
+ *   - limit (number, optional, default=50, max=100): Results limit
+ * 
+ * Response: { success: true, data: [ { id, username, email, status } ] }
+ * 
+ * Filters:
+ *   - Excludes current authenticated user
+ *   - Case-insensitive search
+ *   - Max 100 characters for security
+ */
+app.get('/api/users/search', authMiddleware, async (req, res) => {
+  try {
+    let q = (req.query.q || '').toString().trim().toLowerCase();
+    const limit = Math.min(parseInt(req.query.limit || '50') || 50, 100);
+    const currentUserId = req.user?.id;
+
+    // ===== INPUT VALIDATION =====
+    // Prevent ReDoS attacks with query length limiting
+    if (q.length > 100) {
+      return res.status(400).json({
+        success: false,
+        error: 'Search query too long',
+        message: 'Search query must be 100 characters or less'
+      });
+    }
+
+    // Escape special regex characters to prevent injection
+    q = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    let query = {};
+
+    if (q && q.trim()) {
+      // Search by username, email, or user_id (case-insensitive)
+      query = {
+        $or: [
+          { username: { $regex: q, $options: 'i' } },
+          { email: { $regex: q, $options: 'i' } },
+          { id: { $regex: q, $options: 'i' } }
+        ]
+      };
+    }
+
+    // Exclude current user from results
+    if (currentUserId) {
+      query.id = { $ne: currentUserId };
+    }
+
+    // Fetch users with profiles
+    const users = await User.find(query)
+      .select('id username email created_at')
+      .lean()
+      .limit(limit);
+
+    // Fetch profiles for online status
+    const userIds = users.map(u => u.id);
+    const profiles = userIds.length > 0
+      ? await Profile.find({ user_id: { $in: userIds } })
+          .select('user_id status')
+          .lean()
+      : [];
+
+    const profileMap = Object.fromEntries(
+      profiles.map(p => [p.user_id, p])
+    );
+
+    // Format response with status information
+    const formattedUsers = users.map(user => ({
+      id: user.id,
+      username: user.username || 'Unknown User',
+      email: user.email || '',
+      status: profileMap[user.id]?.status || 'offline'
+    }));
+
+    res.json({
+      success: true,
+      data: formattedUsers,
+      message: `Found ${formattedUsers.length} user(s)`
+    });
+  } catch (err) {
+    logger.error('User search error', { error: err.message, query: req.query.q });
+    res.status(500).json({
+      success: false,
+      error: 'Search failed',
+      message: 'An error occurred while searching for users'
+    });
+  }
 });
 
 // Message-specific routes MUST come before general /api/messages routes
@@ -2637,6 +2842,15 @@ const groupCreationRateLimiter = rateLimit({
 
 // Group management API routes (create groups, manage members, assign roles)
 app.use('/api/groups', authMiddleware, groupReadLimiter, groupRateLimiter, groupsRouter);
+
+// User API routes (usernames, profiles, search)
+app.use('/api/users', usersRouter);
+
+// Message API routes (send, edit, delete, reactions, read receipts)
+app.use('/api/messages', messagesRouter);
+
+// Conversation API routes (manage conversations, delete all messages)
+app.use('/api/conversations', conversationsRouter);
 
 // Toxicity alerts API routes (for email notifications and toxic message flagging)
 app.use('/api', toxicityAlertsRouter);

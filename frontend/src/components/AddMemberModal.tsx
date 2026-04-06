@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
-import { X, Search, UserPlus, Loader2 } from 'lucide-react';
+import { X, Search, UserPlus, Loader2, CheckCircle2, Circle } from 'lucide-react';
 import { useToast } from '../hooks/use-toast';
 
 interface User {
@@ -114,7 +114,7 @@ export default function AddMemberModal({
         const res = await fetch(`${BACKEND_URL}/api/groups/${groupId}/add-member`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ user_id: userId }),
+          body: JSON.stringify({ userId: userId }),
         });
 
         if (!res.ok) {
@@ -148,116 +148,171 @@ export default function AddMemberModal({
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="flex flex-row items-start justify-between pb-3">
-          <CardTitle>Add Members to Group</CardTitle>
+      <Card className="w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+        {/* Header */}
+        <CardHeader className="flex flex-row items-start justify-between pb-4 border-b bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800">
+          <div className="flex-1">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <UserPlus className="w-5 h-5 text-primary" />
+              Add Members
+            </CardTitle>
+            <p className="text-sm text-muted-foreground mt-1">Select users from the list below to add to your group</p>
+          </div>
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 w-6 p-0"
+            className="h-8 w-8 p-0 flex-shrink-0"
             onClick={onClose}
           >
             <X className="w-4 h-4" />
           </Button>
         </CardHeader>
 
-        <CardContent className="space-y-4">
+        {/* Content */}
+        <CardContent className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* Search Input */}
-          <div className="relative">
-            <Search className="absolute left-3 top-3 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Search users..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10"
-            />
+          <div className="sticky top-0 bg-card pb-2 z-10">
+            <div className="relative">
+              <Search className="absolute left-3 top-3 w-4 h-4 text-muted-foreground pointer-events-none" />
+              <Input
+                placeholder="Search users by name or email..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10 bg-muted/50 border-muted"
+              />
+            </div>
           </div>
 
-          {/* Search Results */}
-          <div className="space-y-2 max-h-64 overflow-y-auto">
-            {isSearching ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="w-4 h-4 animate-spin" />
-              </div>
-            ) : searchResults.length === 0 && searchQuery ? (
-              <div className="text-center py-8 text-muted-foreground text-sm">
-                No users found
-              </div>
-            ) : (
-              searchResults.map((user) => (
-                <div
-                  key={user.id}
-                  className="flex items-center gap-3 p-2 hover:bg-accent rounded cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedUsers.includes(user.id)}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSelectedUsers([...selectedUsers, user.id]);
-                      } else {
-                        setSelectedUsers(selectedUsers.filter((id) => id !== user.id));
-                      }
+          {/* Results */}
+          {isSearching ? (
+            <div className="flex flex-col items-center justify-center py-12">
+              <Loader2 className="w-6 h-6 animate-spin text-primary mb-2" />
+              <p className="text-sm text-muted-foreground">Searching users...</p>
+            </div>
+          ) : searchResults.length === 0 && !searchQuery ? (
+            <div className="text-center py-12">
+              <Search className="w-8 h-8 text-muted-foreground/50 mx-auto mb-3" />
+              <p className="text-sm text-muted-foreground">Start typing to search for users...</p>
+            </div>
+          ) : searchResults.length === 0 ? (
+            <div className="text-center py-12">
+              <X className="w-8 h-8 text-muted-foreground/50 mx-auto mb-3" />
+              <p className="text-sm text-muted-foreground">No users found</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {searchResults.map((user) => {
+                const isSelected = selectedUsers.includes(user.id);
+                return (
+                  <div
+                    key={user.id}
+                    onClick={() => {
+                      setSelectedUsers(
+                        isSelected
+                          ? selectedUsers.filter((id) => id !== user.id)
+                          : [...selectedUsers, user.id]
+                      );
                     }}
-                    className="w-4 h-4 rounded border-border"
-                  />
-                  <div className="w-8 h-8 rounded-full bg-gradient-primary flex items-center justify-center text-xs font-bold text-white flex-shrink-0">
-                    {user.username?.charAt(0).toUpperCase() || 'U'}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{user.username}</p>
-                    <div className="flex items-center gap-1">
-                      <div
-                        className={`w-2 h-2 rounded-full ${
-                          user.status === 'online' ? 'bg-green-500' : 'bg-slate-400'
-                        }`}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {user.status === 'online' ? 'Online' : 'Offline'}
-                      </p>
+                    className={`relative p-4 rounded-lg border-2 cursor-pointer transition-all duration-200 group
+                      ${isSelected
+                        ? 'border-primary bg-primary/5 shadow-md'
+                        : 'border-border hover:border-primary/50 hover:bg-accent/50'
+                      }
+                    `}
+                  >
+                    {/* Selection Indicator */}
+                    <div className="absolute top-3 right-3">
+                      {isSelected ? (
+                        <CheckCircle2 className="w-5 h-5 text-primary" />
+                      ) : (
+                        <Circle className="w-5 h-5 text-muted-foreground/30 group-hover:text-muted-foreground/50" />
+                      )}
+                    </div>
+
+                    {/* Profile Content */}
+                    <div className="flex items-start gap-3">
+                      {/* Avatar */}
+                      <div className="relative flex-shrink-0">
+                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 via-blue-400 to-indigo-500 flex items-center justify-center text-base font-bold text-white shadow-sm">
+                          {user.username?.charAt(0).toUpperCase() || 'U'}
+                        </div>
+                        {/* Online Status */}
+                        {user.status === 'online' && (
+                          <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-card shadow-sm"></div>
+                        )}
+                      </div>
+
+                      {/* User Info */}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-semibold text-foreground truncate">{user.username}</h3>
+                          <div
+                            className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                              user.status === 'online' ? 'bg-green-500' : 'bg-slate-400'
+                            }`}
+                          />
+                        </div>
+                        {user.email && (
+                          <p className="text-xs text-muted-foreground truncate mt-0.5">{user.email}</p>
+                        )}
+                        <div className="flex items-center gap-1 mt-1">
+                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                            user.status === 'online'
+                              ? 'bg-green-100/50 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                              : 'bg-slate-100/50 text-slate-600 dark:bg-slate-900/30 dark:text-slate-400'
+                          }`}>
+                            {user.status === 'online' ? 'Online' : 'Offline'}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Selected Count */}
-          {selectedUsers.length > 0 && (
-            <div className="text-sm text-muted-foreground">
-              {selectedUsers.length} user{selectedUsers.length !== 1 ? 's' : ''} selected
+                );
+              })}
             </div>
           )}
-
-          {/* Action Buttons */}
-          <div className="flex gap-2 pt-4">
-            <Button
-              variant="outline"
-              onClick={onClose}
-              className="flex-1"
-              disabled={isAdding}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleAddMembers}
-              className="flex-1 bg-primary hover:bg-primary/90"
-              disabled={isAdding || selectedUsers.length === 0}
-            >
-              {isAdding ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Adding...
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-4 h-4 mr-2" />
-                  Add Members
-                </>
-              )}
-            </Button>
-          </div>
         </CardContent>
+
+        {/* Footer */}
+        <div className="border-t bg-muted/30 p-4 sticky bottom-0">
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-muted-foreground">
+              {selectedUsers.length === 0 ? (
+                'Select users to add'
+              ) : (
+                <span className="font-medium">
+                  {selectedUsers.length} user{selectedUsers.length !== 1 ? 's' : ''} selected
+                </span>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={onClose}
+                disabled={isAdding}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleAddMembers}
+                className="bg-primary hover:bg-primary/90"
+                disabled={isAdding || selectedUsers.length === 0}
+              >
+                {isAdding ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Adding...
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-4 h-4 mr-2" />
+                    Add {selectedUsers.length > 0 ? selectedUsers.length : 0} Member{selectedUsers.length !== 1 ? 's' : ''}
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
       </Card>
     </div>
   );

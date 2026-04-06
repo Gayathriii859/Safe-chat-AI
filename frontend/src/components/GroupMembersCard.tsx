@@ -25,6 +25,12 @@ interface GroupMembersCardProps {
   onMemberClick?: (userId: string) => void;
 }
 
+interface ConfirmAction {
+  type: 'promote' | 'demote' | 'remove' | null;
+  userId: string;
+  username: string;
+}
+
 export default function GroupMembersCard({
   groupId,
   members,
@@ -38,6 +44,7 @@ export default function GroupMembersCard({
 }: GroupMembersCardProps) {
   const { toast } = useToast();
   const [inProgress, setInProgress] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>({ type: null, userId: '', username: '' });
 
   const getRoleIcon = (role: string) => {
     switch (role) {
@@ -64,32 +71,51 @@ export default function GroupMembersCard({
   const canManage = currentUserRole === 'owner' || currentUserRole === 'admin';
   const canPromote = currentUserRole === 'owner';
 
-  const handleRemove = async (userId: string) => {
-    if (!confirm('Remove this member from the group?')) return;
+  const handleRemove = (userId: string, username: string) => {
+    setConfirmAction({ type: 'remove', userId, username });
+  };
+
+  const handlePromote = (userId: string, username: string) => {
+    setConfirmAction({ type: 'promote', userId, username });
+  };
+
+  const handleDemote = (userId: string, username: string) => {
+    setConfirmAction({ type: 'demote', userId, username });
+  };
+
+  const handleConfirm = async () => {
+    if (!confirmAction.type) return;
 
     try {
-      setInProgress(userId);
-      onRemoveMember?.(userId);
+      setInProgress(confirmAction.userId);
+
+      switch (confirmAction.type) {
+        case 'promote':
+          onPromoteAdmin?.(confirmAction.userId);
+          break;
+        case 'demote':
+          onDemoteAdmin?.(confirmAction.userId);
+          break;
+        case 'remove':
+          onRemoveMember?.(confirmAction.userId);
+          break;
+      }
     } finally {
       setInProgress(null);
+      setConfirmAction({ type: null, userId: '', username: '' });
     }
   };
 
-  const handlePromote = async (userId: string) => {
-    try {
-      setInProgress(userId);
-      onPromoteAdmin?.(userId);
-    } finally {
-      setInProgress(null);
-    }
-  };
-
-  const handleDemote = async (userId: string) => {
-    try {
-      setInProgress(userId);
-      onDemoteAdmin?.(userId);
-    } finally {
-      setInProgress(null);
+  const getConfirmMessage = () => {
+    switch (confirmAction.type) {
+      case 'promote':
+        return `Make ${confirmAction.username} an Admin? They will have moderation privileges.`;
+      case 'demote':
+        return `Demote ${confirmAction.username} from Admin? They will become a regular member.`;
+      case 'remove':
+        return `Remove ${confirmAction.username} from the group? This action cannot be undone.`;
+      default:
+        return '';
     }
   };
 
@@ -172,7 +198,7 @@ export default function GroupMembersCard({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => handlePromote(member.user_id)}
+                      onClick={() => handlePromote(member.user_id, member.username)}
                       disabled={inProgress === member.user_id}
                       title="Make Admin"
                     >
@@ -184,7 +210,7 @@ export default function GroupMembersCard({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => handleDemote(member.user_id)}
+                      onClick={() => handleDemote(member.user_id, member.username)}
                       disabled={inProgress === member.user_id}
                       title="Demote Admin"
                     >
@@ -198,7 +224,7 @@ export default function GroupMembersCard({
                       size="sm"
                       variant="ghost"
                       className="text-destructive hover:text-destructive"
-                      onClick={() => handleRemove(member.user_id)}
+                      onClick={() => handleRemove(member.user_id, member.username)}
                       disabled={inProgress === member.user_id}
                       title="Remove Member"
                     >
@@ -221,6 +247,40 @@ export default function GroupMembersCard({
           )}
         </div>
       </CardContent>
+
+      {/* Confirmation Dialog */}
+      {confirmAction.type && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <Card className="w-full max-w-sm">
+            <CardHeader>
+              <CardTitle>Confirm Action</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">{getConfirmMessage()}</p>
+              <div className="flex gap-2 justify-end">
+                <Button
+                  variant="outline"
+                  onClick={() => setConfirmAction({ type: null, userId: '', username: '' })}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleConfirm}
+                  disabled={inProgress === confirmAction.userId}
+                  className={confirmAction.type === 'remove' ? 'bg-destructive hover:bg-destructive/90' : ''}
+                >
+                  {inProgress === confirmAction.userId ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : null}
+                  {confirmAction.type === 'promote' && 'Make Admin'}
+                  {confirmAction.type === 'demote' && 'Demote'}
+                  {confirmAction.type === 'remove' && 'Remove'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </Card>
   );
 }

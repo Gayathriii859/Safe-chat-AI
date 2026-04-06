@@ -4,6 +4,11 @@ const { v4: uuidv4 } = require('uuid');
 const User = require('../models/user');
 const { generateAccessToken, generateRefreshToken, JWT_EXPIRE, REFRESH_TOKEN_EXPIRE } = require('./auth');
 const { securityLogger } = require('./logging');
+const { 
+  validateUsernameFormat, 
+  isUsernameAvailable,
+  handleDuplicateKeyError 
+} = require('../utils/usernameService');
 
 // Account lockout settings
 const MAX_LOGIN_ATTEMPTS = 5;
@@ -134,47 +139,82 @@ const revokeAllSessions = async (userId) => {
 };
 
 /**
- * Register new user
+ * Register new user with required username
+ * @param {string} email - User email
+ * @param {string} password - User password
+ * @param {string} name - User display name (optional)
+ * @param {string} username - Unique username (required)
+ * @param {string} ipAddress - IP address for logging
+ * @returns {Promise<object>} User registration result
  */
-const registerUser = async (email, password, name, ipAddress) => {
-  // Check if user exists
-  let user = await User.findOne({ email: email.toLowerCase() });
-  if (user) {
-    throw new Error('Email already registered');
+const registerUser = async (email, password, name, username, ipAddress) => {
+  try {
+    // Check if email exists
+    let user = await User.findOne({ email: email.toLowerCase() });
+    if (user) {
+      throw new Error('Email already registered');
+    }
+
+    // Validate username format
+    if (!username) {
+      throw new Error('Username is required');
+    }
+    
+    const usernameValidation = validateUsernameFormat(username);
+    if (!usernameValidation.valid) {
+      throw new Error(usernameValidation.error);
+    }
+
+    // Check username availability
+    const available = await isUsernameAvailable(username);
+    if (!available) {
+      throw new Error('Username is already taken. Please choose another.');
+    }
+
+    // Validate password strength
+    const passwordCheck = validatePasswordStrength(password);
+    if (!passwordCheck.isValid) {
+      throw new Error(passwordCheck.errors.join(', '));
+    }
+
+    // Hash password
+    const passwordHash = await hashPassword(password);
+
+    // Create user
+    user = new User({
+      email: email.toLowerCase(),
+      username: username.toLowerCase().trim(),
+      passwordHash,
+      id: uuidv4(),
+      role: 'user',
+      permissions: ['read:own_messages', 'create:messages'],
+      isEmailVerified: false,
+      failedLoginAttempts: 0
+    });
+
+    await user.save();
+
+    // Generate email verification token
+    user.emailVerificationToken = crypto.randomBytes(32).toString('hex');
+    user.emailVerificationExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+    await user.save();
+
+    securityLogger.logAction(`User registered: ${user.username} (${user.email})`, ipAddress);
+
+    return {
+      userId: user._id,
+      username: user.username,
+      email: user.email,
+      verificationToken: user.emailVerificationToken
+    };
+  } catch (error) {
+    // Handle MongoDB duplicate key errors
+    const dupError = handleDuplicateKeyError(error);
+    if (dupError.isDuplicateError) {
+      throw new Error(`${dupError.field} is already taken`);
+    }
+    throw error;
   }
-
-  // Validate password strength
-  const passwordCheck = validatePasswordStrength(password);
-  if (!passwordCheck.isValid) {
-    throw new Error(passwordCheck.errors.join(', '));
-  }
-
-  // Hash password
-  const passwordHash = await hashPassword(password);
-
-  // Create user
-  user = new User({
-    email: email.toLowerCase(),
-    passwordHash,
-    id: uuidv4(),
-    role: 'user',
-    permissions: ['read:own_messages', 'create:messages'],
-    isEmailVerified: false,
-    failedLoginAttempts: 0
-  });
-
-  await user.save();
-
-  // Generate email verification token
-  user.emailVerificationToken = crypto.randomBytes(32).toString('hex');
-  user.emailVerificationExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
-  await user.save();
-
-  return {
-    userId: user._id,
-    email: user.email,
-    verificationToken: user.emailVerificationToken
-  };
 };
 
 /**

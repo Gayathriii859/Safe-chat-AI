@@ -3,6 +3,17 @@ const { v4: uuidv4 } = require('uuid');
 
 const userSchema = new mongoose.Schema({
   id: { type: String, unique: true, required: true, default: uuidv4 },
+  username: { 
+    type: String, 
+    required: true,
+    unique: true, 
+    lowercase: true,
+    trim: true,
+    minlength: 3,
+    maxlength: 20,
+    match: /^[a-zA-Z0-9_]{3,20}$/,
+    index: true
+  },
   email: { type: String, unique: true, lowercase: true, trim: true, required: true },
   passwordHash: { type: String },
   
@@ -63,7 +74,8 @@ const userSchema = new mongoose.Schema({
 // ===== DATABASE INDEXES =====
 // Index for efficient queries - both existing and new
 userSchema.index({ email: 1 }, { unique: true }); // Unique email for authentication
-userSchema.index({ id: 1 }, { unique: true, sparse: true }); // Unique user ID
+userSchema.index({ username: 1 }, { unique: true }); // Unique username for search (REQUIRED - not sparse)
+userSchema.index({ id: 1 }, { unique: true }); // Unique user ID
 userSchema.index({ googleId: 1 }, { sparse: true }); // OAuth lookups
 userSchema.index({ createdAt: -1 }); // Sorting users by registration date
 userSchema.index({ lastLoginAt: -1 }); // For user activity queries

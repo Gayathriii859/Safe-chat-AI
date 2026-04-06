@@ -4,6 +4,8 @@ const messageSchema = new mongoose.Schema({
   id: { type: String, unique: true },
   // Message type: 'text', 'image', 'file', 'audio'
   messageType: { type: String, enum: ['text', 'image', 'file', 'audio'], default: 'text' },
+  // System message type: USER or SYSTEM
+  type: { type: String, enum: ['USER', 'SYSTEM'], default: 'USER' },
   // For E2EE: store ciphertext fields only. Plaintext `content` is deprecated and not stored by default.
   // Optional client-side temporary id to reconcile optimistic messages
   client_temp_id: { type: String, default: null },
@@ -25,6 +27,35 @@ const messageSchema = new mongoose.Schema({
   conversation_id: String,
   group_id: { type: String, default: null }, // For group messages
   created_at: String,
+
+  // ===== MESSAGE FEATURES =====
+  // Reply to another message
+  replyTo: {
+    messageId: { type: String, default: null },
+    content: { type: String, default: null },
+    senderName: { type: String, default: null }
+  },
+
+  // Emoji reactions array: [{ userId, emoji, timestamp }]
+  reactions: [{
+    userId: String,
+    emoji: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
+
+  // Message edit tracking
+  isEdited: { type: Boolean, default: false },
+  editedAt: { type: Date, default: null },
+  editHistory: [{
+    content: String,
+    editedAt: { type: Date, default: Date.now }
+  }],
+
+  // Soft delete
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null },
+  deletedBy: { type: String, default: null },
+
   // Moderation and toxicity
   is_abusive: Boolean,
   abuse_score: Number,
@@ -56,5 +87,9 @@ messageSchema.index({ is_abusive: 1, created_at: -1 }); // For finding toxic mes
 messageSchema.index({ conversation_id: 1, is_quarantined: 1 }); // For moderation queries
 messageSchema.index({ group_id: 1, is_quarantined: 1 }); // For group message moderation queries
 messageSchema.index({ user_id: 1, conversation_id: 1, content: 1, created_at: -1 }); // For duplicate message detection
+messageSchema.index({ isDeleted: 1, created_at: -1 }); // For querying active messages
+messageSchema.index({ group_id: 1, isDeleted: 1, created_at: -1 }); // For group active messages
+messageSchema.index({ 'replyTo.messageId': 1 }); // For finding replies to a message
+messageSchema.index({ 'read_by.userId': 1 }); // For checking read receipts
 
 module.exports = mongoose.model('Message', messageSchema);

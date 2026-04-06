@@ -13,6 +13,16 @@ const {
   formatSuccessResponse
 } = require('../middleware/groupRBAC');
 
+// ===== SYSTEM MESSAGE HELPERS =====
+const {
+  createSystemMessage,
+  SYSTEM_MESSAGE_TYPES
+} = require('../utils/systemMessageHelper');
+
+const {
+  emitSystemMessage
+} = require('../utils/socketEmissionHelper');
+
 /**
  * =====================================================================
  * GROUP MANAGEMENT API ROUTES
@@ -302,6 +312,7 @@ router.post('/:groupId/add-member',
       const { userId } = req.body;
       const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
+      const groupId = req.params.groupId;
 
       if (!userId) {
         return res.status(400).json(
@@ -310,11 +321,30 @@ router.post('/:groupId/add-member',
       }
 
       const result = await groupManagementService.addMember(
-        req.params.groupId,
+        groupId,
         userId,
         performingUserId,
         performingRole
       );
+
+      // ===== EMIT SYSTEM MESSAGE =====
+      if (result.success && result.systemMessageData) {
+        try {
+          const systemMsgResult = await createSystemMessage(
+            groupId,
+            SYSTEM_MESSAGE_TYPES.MEMBER_ADDED,
+            result.systemMessageData.actorName,
+            result.systemMessageData.targetName
+          );
+
+          if (systemMsgResult.success && global.io) {
+            emitSystemMessage(global.io, groupId, systemMsgResult.message);
+          }
+        } catch (msgError) {
+          console.error('[Groups] Error emitting system message for add-member:', msgError);
+          // Don't fail the whole request if system message fails
+        }
+      }
 
       return res.status(201).json({
         success: result.success,
@@ -364,6 +394,7 @@ router.delete('/:groupId/remove-member',
       const { userId } = req.body;
       const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
+      const groupId = req.params.groupId;
 
       if (!userId) {
         return res.status(400).json(
@@ -372,11 +403,30 @@ router.delete('/:groupId/remove-member',
       }
 
       const result = await groupManagementService.removeMember(
-        req.params.groupId,
+        groupId,
         userId,
         performingUserId,
         performingRole
       );
+
+      // ===== EMIT SYSTEM MESSAGE =====
+      if (result.success && result.systemMessageData) {
+        try {
+          const systemMsgResult = await createSystemMessage(
+            groupId,
+            SYSTEM_MESSAGE_TYPES.MEMBER_REMOVED,
+            result.systemMessageData.actorName,
+            result.systemMessageData.targetName
+          );
+
+          if (systemMsgResult.success && global.io) {
+            emitSystemMessage(global.io, groupId, systemMsgResult.message);
+          }
+        } catch (msgError) {
+          console.error('[Groups] Error emitting system message for remove-member:', msgError);
+          // Don't fail the whole request if system message fails
+        }
+      }
 
       return res.status(200).json({
         success: result.success,
@@ -425,6 +475,7 @@ router.patch('/:groupId/make-admin',
       const { userId } = req.body;
       const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
+      const groupId = req.params.groupId;
 
       if (!userId) {
         return res.status(400).json(
@@ -433,11 +484,30 @@ router.patch('/:groupId/make-admin',
       }
 
       const result = await groupManagementService.promoteToAdmin(
-        req.params.groupId,
+        groupId,
         userId,
         performingUserId,
         performingRole
       );
+
+      // ===== EMIT SYSTEM MESSAGE =====
+      if (result.success && result.systemMessageData) {
+        try {
+          const systemMsgResult = await createSystemMessage(
+            groupId,
+            SYSTEM_MESSAGE_TYPES.MEMBER_PROMOTED,
+            result.systemMessageData.actorName,
+            result.systemMessageData.targetName
+          );
+
+          if (systemMsgResult.success && global.io) {
+            emitSystemMessage(global.io, groupId, systemMsgResult.message);
+          }
+        } catch (msgError) {
+          console.error('[Groups] Error emitting system message for make-admin:', msgError);
+          // Don't fail the whole request if system message fails
+        }
+      }
 
       return res.status(200).json({
         success: result.success,
@@ -454,7 +524,10 @@ router.patch('/:groupId/make-admin',
       
       let statusCode = 400;
       if (error.message === 'MEMBER_NOT_FOUND') statusCode = 404;
+      if (error.message === 'USER_NOT_FOUND') statusCode = 404;
+      if (error.message === 'GROUP_NOT_FOUND') statusCode = 404;
       if (error.message === 'USER_ALREADY_PRIVILEGED') statusCode = 409;
+      if (error.message === 'CANNOT_PROMOTE_SELF') statusCode = 400;
       if (error.message === 'ONLY_OWNER_CAN_PROMOTE') statusCode = 403;
       
       return res.status(statusCode).json(
@@ -485,6 +558,7 @@ router.patch('/:groupId/remove-admin',
       const { userId } = req.body;
       const performingUserId = req.user.id;
       const performingRole = req.memberData.role;
+      const groupId = req.params.groupId;
 
       if (!userId) {
         return res.status(400).json(
@@ -493,11 +567,30 @@ router.patch('/:groupId/remove-admin',
       }
 
       const result = await groupManagementService.demoteFromAdmin(
-        req.params.groupId,
+        groupId,
         userId,
         performingUserId,
         performingRole
       );
+
+      // ===== EMIT SYSTEM MESSAGE =====
+      if (result.success && result.systemMessageData) {
+        try {
+          const systemMsgResult = await createSystemMessage(
+            groupId,
+            SYSTEM_MESSAGE_TYPES.MEMBER_DEMOTED,
+            result.systemMessageData.actorName,
+            result.systemMessageData.targetName
+          );
+
+          if (systemMsgResult.success && global.io) {
+            emitSystemMessage(global.io, groupId, systemMsgResult.message);
+          }
+        } catch (msgError) {
+          console.error('[Groups] Error emitting system message for remove-admin:', msgError);
+          // Don't fail the whole request if system message fails
+        }
+      }
 
       return res.status(200).json({
         success: result.success,
@@ -514,7 +607,11 @@ router.patch('/:groupId/remove-admin',
       
       let statusCode = 400;
       if (error.message === 'MEMBER_NOT_FOUND') statusCode = 404;
+      if (error.message === 'USER_NOT_FOUND') statusCode = 404;
+      if (error.message === 'GROUP_NOT_FOUND') statusCode = 404;
       if (error.message === 'USER_NOT_ADMIN') statusCode = 409;
+      if (error.message === 'CANNOT_DEMOTE_OWNER') statusCode = 409;
+      if (error.message === 'CANNOT_DEMOTE_SELF') statusCode = 400;
       if (error.message === 'ONLY_OWNER_CAN_DEMOTE') statusCode = 403;
       
       return res.status(statusCode).json(

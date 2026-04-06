@@ -97,7 +97,7 @@ function VideoCallPageWrapper() {
     <VideoCallPage
       socket={socket}
       userId={user.id}
-      userName={user.username || user.email || 'User'}
+      username={user.username || user.email || 'User'}
     />
   );
 }

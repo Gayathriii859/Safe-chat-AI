@@ -250,9 +250,9 @@ const verifyTargetUserExists = async (req, res, next) => {
       });
     }
 
-    // Verify target user exists
+    // Verify target user exists - use findOne with id field, not findById
     const User = require('../models/user');
-    const user = await User.findById(targetUserId);
+    const user = await User.findOne({ id: targetUserId });
 
     if (!user) {
       return res.status(404).json({

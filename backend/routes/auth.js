@@ -28,6 +28,7 @@ const {
 
 const { asyncHandler } = require('../middleware/errorHandler');
 const { securityLogger } = require('../middleware/logging');
+const { validateUsernameFormat } = require('../utils/usernameService');
 
 // Rate limiting for auth endpoints
 const authLimiter = rateLimit({
@@ -46,7 +47,13 @@ router.post(
   sanitizeBody,
   [
     validateEmail(),
+    body('username')
+      .trim()
+      .notEmpty().withMessage('Username is required')
+      .isLength({ min: 3, max: 20 }).withMessage('Username must be 3-20 characters')
+      .matches(/^[a-zA-Z0-9_]{3,20}$/).withMessage('Username can only contain letters, numbers, and underscores'),
     body('name')
+      .optional()
       .trim()
       .isLength({ min: 2, max: 100 })
       .withMessage('Name must be between 2-100 characters'),
@@ -54,15 +61,17 @@ router.post(
   ],
   handleValidationErrors,
   asyncHandler(async (req, res) => {
-    const { email, password, name } = req.body;
+    const { email, password, username, name } = req.body;
     const ipAddress = req.ip;
 
     try {
-      const result = await registerUser(email, password, name, ipAddress);
+      const result = await registerUser(email, password, name, username, ipAddress);
 
       res.status(201).json({
+        success: true,
         message: 'Registration successful. Please verify your email.',
         userId: result.userId,
+        username: result.username,
         email: result.email
       });
 
@@ -70,7 +79,10 @@ router.post(
       // await sendVerificationEmail(email, result.verificationToken);
     } catch (error) {
       securityLogger.logFailedLogin(email, ipAddress, `Registration error: ${error.message}`);
-      res.status(400).json({ error: error.message });
+      res.status(400).json({ 
+        success: false,
+        error: error.message 
+      });
     }
   })
 );

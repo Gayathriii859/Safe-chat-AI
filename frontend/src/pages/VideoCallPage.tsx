@@ -17,8 +17,8 @@ import { validateRoomId, parseRoomIdFromUrl, createRoomShareLink } from '../util
 export const VideoCallPage: React.FC<{
   socket: any;
   userId: string;
-  userName: string;
-}> = ({ socket, userId, userName }) => {
+  username: string;
+}> = ({ socket, userId, username }) => {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [isLoadingRoom, setIsLoadingRoom] = useState(false);
 
@@ -43,11 +43,11 @@ export const VideoCallPage: React.FC<{
   }
 
   return (
-    <VideoCallProvider socket={socket} userId={userId} userName={userName}>
+    <VideoCallProvider socket={socket} userId={userId} username={username}>
       {roomId ? (
         <GroupVideoCall
           roomId={roomId}
-          displayName={userName}
+          displayName={username}
           socket={socket}
           userId={userId}
           onLeaveCall={() => {
@@ -58,7 +58,7 @@ export const VideoCallPage: React.FC<{
         />
       ) : (
         <VideoCallLobby
-          userName={userName}
+          username={username}
           onCreateRoom={setRoomId}
           onJoinRoom={setRoomId}
           isLoading={isLoadingRoom}
@@ -73,11 +73,11 @@ export const VideoCallPage: React.FC<{
  * Shows options to create or join a room
  */
 const VideoCallLobby: React.FC<{
-  userName: string;
+  username: string;
   onCreateRoom: (roomId: string) => void;
   onJoinRoom: (roomId: string) => void;
   isLoading: boolean;
-}> = ({ userName, onCreateRoom, onJoinRoom, isLoading }) => {
+}> = ({ username, onCreateRoom, onJoinRoom, isLoading }) => {
   const videoCall = useVideoCall();
   const [joinRoomId, setJoinRoomId] = useState('');
   const [action, setAction] = useState<'create' | 'join' | null>(null);

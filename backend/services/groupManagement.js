@@ -194,7 +194,7 @@ class GroupManagementService {
    * @param {ObjectId} userId - ID of the user being added
    * @param {ObjectId} performedByUserId - ID of the user performing the action
    * @param {string} performedByRole - Role of the user performing the action
-   * @returns {Object} Added member record
+   * @returns {Object} Added member record with user names for system messages
    * @throws {Error} If validation fails
    */
   async addMember(groupId, userIdentifier, performedByUserId, performedByRole) {
@@ -219,7 +219,13 @@ class GroupManagementService {
         throw new Error('USER_NOT_FOUND');
       }
 
-      // 3. Verify performer has permission (Owner or Admin)
+      // 3. Get performer name for system message
+      const performer = await User.findOne({ id: performedByUserId });
+      if (!performer) {
+        throw new Error('PERFORMER_NOT_FOUND');
+      }
+
+      // 4. Verify performer has permission (Owner or Admin)
       const performerMember = await GroupMembers.findOne({
         groupId: group._id,
         userId: performedByUserId
@@ -233,7 +239,7 @@ class GroupManagementService {
         throw new Error('INSUFFICIENT_PERMISSIONS');
       }
 
-      // 4. Check if user is already a member
+      // 5. Check if user is already a member
       const existingMember = await GroupMembers.findOne({
         groupId: group._id,
         userId: userToAdd.id
@@ -243,7 +249,7 @@ class GroupManagementService {
         throw new Error('USER_ALREADY_MEMBER');
       }
 
-      // 5. Create new group member
+      // 6. Create new group member
       const memberId = uuidv4();
       const newMember = new GroupMembers({
         id: memberId,
@@ -254,10 +260,16 @@ class GroupManagementService {
 
       const savedMember = await newMember.save();
 
-      // Return member with populate for user details
+      // Return member with populate for user details and system message data
       return {
         success: true,
         member: await GroupMembers.findById(savedMember._id).populate('userId', 'name email'),
+        // System message data
+        systemMessageData: {
+          actorName: performer.name || performer.email || 'User',
+          targetName: userToAdd.name || userToAdd.email || 'User',
+          actionType: 'MEMBER_ADDED'
+        },
         message: 'Member added successfully'
       };
     } catch (error) {
@@ -289,7 +301,7 @@ class GroupManagementService {
         throw new Error('INSUFFICIENT_PERMISSIONS');
       }
 
-      // 3. Get the member being removed
+      // 3. Get the member being removed and getUserInfo for system message
       const memberToRemove = await GroupMembers.findOne({
         groupId: group._id,
         userId: userIdToRemove
@@ -297,6 +309,14 @@ class GroupManagementService {
 
       if (!memberToRemove) {
         throw new Error('MEMBER_NOT_FOUND');
+      }
+
+      // Get names for system message
+      const performer = await User.findOne({ id: performedByUserId });
+      const targetUser = await User.findOne({ id: userIdToRemove });
+
+      if (!performer || !targetUser) {
+        throw new Error('USER_NOT_FOUND');
       }
 
       // 4. STRICT RULE: Owner cannot be removed by anyone
@@ -314,6 +334,12 @@ class GroupManagementService {
 
       return {
         success: true,
+        // System message data
+        systemMessageData: {
+          actorName: performer.name || performer.email || 'User',
+          targetName: targetUser.name || targetUser.email || 'User',
+          actionType: 'MEMBER_REMOVED'
+        },
         message: 'Member removed successfully'
       };
     } catch (error) {
@@ -327,111 +353,7 @@ class GroupManagementService {
    * ========================
    */
 
-  /**
-   * Promote a member to Admin
-   * Only Owner can perform this action
-   * 
-   * @param {string} groupId - UUID of the group
-   * @param {ObjectId} userIdToPromote - ID of the user to promote
-   * @param {ObjectId} performedByUserId - ID of the user performing the action
-   * @param {string} performedByRole - Role of the user performing the action
-   * @returns {Object} Updated member record
-   * @throws {Error} If validation fails
-   */
-  async promoteToAdmin(groupId, userIdToPromote, performedByUserId, performedByRole) {
-    try {
-      // 1. Only Owner can promote to Admin
-      if (performedByRole !== ROLES.OWNER) {
-        throw new Error('ONLY_OWNER_CAN_PROMOTE');
-      }
 
-      // 2. Validate group exists
-      const group = await Group.findOne({ id: groupId });
-      if (!group) {
-        throw new Error('GROUP_NOT_FOUND');
-      }
-
-      // 3. Get the member to promote
-      const memberToPromote = await GroupMembers.findOne({
-        groupId: group._id,
-        userId: userIdToPromote
-      });
-
-      if (!memberToPromote) {
-        throw new Error('MEMBER_NOT_FOUND');
-      }
-
-      // 4. Cannot promote if already Admin or Owner
-      if (memberToPromote.role === ROLES.ADMIN || memberToPromote.role === ROLES.OWNER) {
-        throw new Error('USER_ALREADY_PRIVILEGED');
-      }
-
-      // 5. Update role to Admin
-      memberToPromote.role = ROLES.ADMIN;
-      const updated = await memberToPromote.save();
-
-      return {
-        success: true,
-        member: await GroupMembers.findById(updated._id).populate('userId', 'name email'),
-        message: 'Member promoted to Admin successfully'
-      };
-    } catch (error) {
-      throw error;
-    }
-  }
-
-  /**
-   * Demote an Admin to Member
-   * Only Owner can perform this action
-   * 
-   * @param {string} groupId - UUID of the group
-   * @param {ObjectId} userIdToDemote - ID of the user to demote
-   * @param {ObjectId} performedByUserId - ID of the user performing the action
-   * @param {string} performedByRole - Role of the user performing the action
-   * @returns {Object} Updated member record
-   * @throws {Error} If validation fails
-   */
-  async demoteFromAdmin(groupId, userIdToDemote, performedByUserId, performedByRole) {
-    try {
-      // 1. Only Owner can demote
-      if (performedByRole !== ROLES.OWNER) {
-        throw new Error('ONLY_OWNER_CAN_DEMOTE');
-      }
-
-      // 2. Validate group exists
-      const group = await Group.findOne({ id: groupId });
-      if (!group) {
-        throw new Error('GROUP_NOT_FOUND');
-      }
-
-      // 3. Get the member to demote
-      const memberToDemote = await GroupMembers.findOne({
-        groupId: group._id,
-        userId: userIdToDemote
-      });
-
-      if (!memberToDemote) {
-        throw new Error('MEMBER_NOT_FOUND');
-      }
-
-      // 4. Cannot demote if not an Admin
-      if (memberToDemote.role !== ROLES.ADMIN) {
-        throw new Error('USER_NOT_ADMIN');
-      }
-
-      // 5. Update role to Member
-      memberToDemote.role = ROLES.MEMBER;
-      const updated = await memberToDemote.save();
-
-      return {
-        success: true,
-        member: await GroupMembers.findById(updated._id).populate('userId', 'name email'),
-        message: 'Member demoted to Member successfully'
-      };
-    } catch (error) {
-      throw error;
-    }
-  }
 
   /**
    * ========================
@@ -719,6 +641,211 @@ class GroupManagementService {
       return {
         success: true,
         message: 'Group deleted successfully'
+      };
+    } catch (error) {
+      throw error;
+    }
+  }
+
+  /**
+   * Promote a member to Admin role
+   * Only OWNER can promote members
+   * Only MEMBER role can be promoted to ADMIN
+   * OWNER cannot be promoted
+   * 
+   * @param {string} groupId - UUID of the group
+   * @param {string} targetUserId - ID of the user to promote
+   * @param {string} performedByUserId - ID of the user performing the action
+   * @param {string} performedByRole - Role of the performer
+   * @returns {Object} { success: true, member: {...}, message: "..." }
+   * @throws {Error} If validation fails
+   */
+  async makeAdmin(groupId, targetUserId, performedByUserId, performedByRole) {
+    return this.promoteToAdmin(groupId, targetUserId, performedByUserId, performedByRole);
+  }
+
+  /**
+   * Alias: Promote member to Admin (used by API routes)
+   * 
+   * EDGE CASES HANDLED:
+   * - Only OWNER can promote
+   * - Cannot promote yourself
+   * - Cannot promote already privileged members
+   * - Cannot promote non-members
+   * - Prevent duplicate member checks
+   */
+  async promoteToAdmin(groupId, targetUserId, performedByUserId, performedByRole) {
+    try {
+      // ===== AUTHORIZATION CHECKS =====
+      // 1. Validate only OWNER can make admins
+      if (performedByRole !== ROLES.OWNER) {
+        throw new Error('ONLY_OWNER_CAN_PROMOTE');
+      }
+
+      // 2. EDGE CASE: Prevent self-promotion
+      if (targetUserId === performedByUserId) {
+        throw new Error('CANNOT_PROMOTE_SELF');
+      }
+
+      // ===== VALIDATION CHECKS =====
+      // 3. Validate group exists
+      const group = await Group.findOne({ id: groupId });
+      if (!group) {
+        throw new Error('GROUP_NOT_FOUND');
+      }
+
+      // 4. Validate target user exists and get their name
+      const targetUser = await User.findOne({ id: targetUserId });
+      if (!targetUser) {
+        throw new Error('USER_NOT_FOUND');
+      }
+
+      // 5. Get performer name for system message
+      const performer = await User.findOne({ id: performedByUserId });
+      if (!performer) {
+        throw new Error('PERFORMER_NOT_FOUND');
+      }
+
+      // 6. Validate target user is a member of the group
+      const targetMember = await GroupMembers.findOne({
+        groupId: group._id,
+        userId: targetUserId
+      });
+
+      if (!targetMember) {
+        throw new Error('MEMBER_NOT_FOUND');
+      }
+
+      // ===== STATE CHECKS =====
+      // 7. Check if target is already OWNER or ADMIN (idempotency - prevent duplicate state)
+      if (targetMember.role === ROLES.OWNER || targetMember.role === ROLES.ADMIN) {
+        throw new Error('USER_ALREADY_PRIVILEGED');
+      }
+
+      // ===== EXECUTE CHANGE =====
+      // 8. Promote to ADMIN
+      targetMember.role = ROLES.ADMIN;
+      await targetMember.save();
+
+      return {
+        success: true,
+        member: {
+          userId: targetMember.userId,
+          role: targetMember.role,
+          joinedAt: targetMember.joinedAt
+        },
+        // System message data
+        systemMessageData: {
+          actorName: performer.name || performer.email || 'User',
+          targetName: targetUser.name || targetUser.email || 'User',
+          actionType: 'MEMBER_PROMOTED'
+        },
+        message: 'Member promoted to Admin successfully'
+      };
+    } catch (error) {
+      throw error;
+    }
+  }
+
+  /**
+   * Demote an admin to Member role
+   * Only OWNER can demote admins
+   * ADMIN role members can be demoted to MEMBER
+   * OWNER cannot be demoted
+   * 
+   * @param {string} groupId - UUID of the group
+   * @param {string} targetUserId - ID of the user to demote
+   * @param {string} performedByUserId - ID of the user performing the action
+   * @param {string} performedByRole - Role of the performer
+   * @returns {Object} { success: true, member: {...}, message: "..." }
+   * @throws {Error} If validation fails
+   */
+  async removeAdmin(groupId, targetUserId, performedByUserId, performedByRole) {
+    return this.demoteFromAdmin(groupId, targetUserId, performedByUserId, performedByRole);
+  }
+
+  /**
+   * Alias: Demote admin to Member (used by API routes)
+   * 
+   * EDGE CASES HANDLED:
+   * - Only OWNER can demote
+   * - Cannot demote yourself
+   * - Cannot demote OWNER (must keep at least ONE)
+   * - Cannot demote non-admins (idempotency)
+   * - Prevent duplicate state changes
+   */
+  async demoteFromAdmin(groupId, targetUserId, performedByUserId, performedByRole) {
+    try {
+      // ===== AUTHORIZATION CHECKS =====
+      // 1. Validate only OWNER can remove admins
+      if (performedByRole !== ROLES.OWNER) {
+        throw new Error('ONLY_OWNER_CAN_DEMOTE');
+      }
+
+      // 2. EDGE CASE: Prevent self-demotion
+      if (targetUserId === performedByUserId) {
+        throw new Error('CANNOT_DEMOTE_SELF');
+      }
+
+      // ===== VALIDATION CHECKS =====
+      // 3. Validate group exists
+      const group = await Group.findOne({ id: groupId });
+      if (!group) {
+        throw new Error('GROUP_NOT_FOUND');
+      }
+
+      // 4. Validate target user exists and get their name
+      const targetUser = await User.findOne({ id: targetUserId });
+      if (!targetUser) {
+        throw new Error('USER_NOT_FOUND');
+      }
+
+      // 5. Get performer name for system message
+      const performer = await User.findOne({ id: performedByUserId });
+      if (!performer) {
+        throw new Error('PERFORMER_NOT_FOUND');
+      }
+
+      // 6. Validate target user is a member of the group
+      const targetMember = await GroupMembers.findOne({
+        groupId: group._id,
+        userId: targetUserId
+      });
+
+      if (!targetMember) {
+        throw new Error('MEMBER_NOT_FOUND');
+      }
+
+      // ===== STATE CHECKS =====
+      // 7. CRITICAL: Cannot demote OWNER - must keep exactly ONE
+      if (targetMember.role === ROLES.OWNER) {
+        throw new Error('CANNOT_DEMOTE_OWNER');
+      }
+
+      // 8. Check if target is MEMBER (already not admin - prevent duplicate state change)
+      if (targetMember.role === ROLES.MEMBER) {
+        throw new Error('USER_NOT_ADMIN');
+      }
+
+      // ===== EXECUTE CHANGE =====
+      // 9. Demote to MEMBER
+      targetMember.role = ROLES.MEMBER;
+      await targetMember.save();
+
+      return {
+        success: true,
+        member: {
+          userId: targetMember.userId,
+          role: targetMember.role,
+          joinedAt: targetMember.joinedAt
+        },
+        // System message data
+        systemMessageData: {
+          actorName: performer.name || performer.email || 'User',
+          targetName: targetUser.name || targetUser.email || 'User',
+          actionType: 'MEMBER_DEMOTED'
+        },
+        message: 'Admin demoted to Member successfully'
       };
     } catch (error) {
       throw error;
