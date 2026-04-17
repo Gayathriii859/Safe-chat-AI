@@ -50,7 +50,7 @@ spacy>=3.5.0
 
 # Utilities
 python-dotenv>=1.0.0
-requests>=2.32.3
+requests>=2.32.4
 Pillow>=9.5.0
 
 # Inference optimization (optional but recommended for production)
