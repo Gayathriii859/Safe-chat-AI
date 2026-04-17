@@ -8,6 +8,7 @@ const router = express.Router();
 const messageService = require('../utils/messageService');
 const Message = require('../models/message');
 const User = require('../models/user');
+const Profile = require('../models/profile');
 const { authenticate } = require('../middleware/auth');
 const { getUserDisplayName } = require('../utils/usernameService');
 
@@ -232,14 +233,23 @@ router.patch('/:messageId', authenticate, async (req, res) => {
 // ===== DELETE MESSAGE =====
 /**
  * DELETE /api/messages/:messageId
- * Delete a message (soft delete - only by sender)
+ * Delete a message (soft delete - only by sender or admin)
  */
 router.delete('/:messageId', authenticate, async (req, res) => {
   try {
     const { messageId } = req.params;
     const userId = req.user.id;
 
-    const deletedMessage = await messageService.deleteMessage(messageId, userId);
+    // Check if user is admin for authorization bypass
+    let isAdmin = false;
+    if (userId) {
+      const profile = await Profile.findOne({ user_id: userId }).lean();
+      isAdmin = profile && profile.roles && profile.roles.includes('admin');
+    }
+
+    console.log(`[DELETE_MESSAGE_API] User ${userId} attempting to delete message ${messageId} (isAdmin: ${isAdmin})`);
+
+    const deletedMessage = await messageService.deleteMessage(messageId, userId, isAdmin);
 
     res.json({
       success: true,
@@ -250,7 +260,7 @@ router.delete('/:messageId', authenticate, async (req, res) => {
       }
     });
 
-    console.log(`✓ Message deleted: ${messageId}`);
+    console.log(`✓ Message deleted: ${messageId} by user ${userId}`);
   } catch (error) {
     console.error('Error deleting message:', error);
     res.status(400).json({

@@ -348,8 +348,23 @@ async function deleteMessage(messageId, userId, isAdmin = false) {
       throw new Error('Message not found');
     }
 
+    // ===== AUTHORIZATION CHECK =====
+    // Convert both to strings for comparison to avoid type mismatches (ObjectId vs String)
+    const messageSenderId = String(message.user_id || '').trim();
+    const currentUserId = String(userId || '').trim();
+    
+    // Debug logging to help troubleshoot authorization issues
+    console.log(`[DELETE_MESSAGE] Authorization check:`, {
+      messageId,
+      messageSenderId,
+      currentUserId,
+      isAdmin,
+      mismatch: messageSenderId !== currentUserId
+    });
+
     // Only sender or admin can delete
-    if (message.user_id !== userId && !isAdmin) {
+    if (messageSenderId !== currentUserId && !isAdmin) {
+      console.error(`[DELETE_MESSAGE] Authorization denied - user ${currentUserId} not sender of message (sender: ${messageSenderId})`);
       throw new Error('Only message sender or admin can delete this message');
     }
 
@@ -360,6 +375,7 @@ async function deleteMessage(messageId, userId, isAdmin = false) {
     message.content = '[This message was deleted]';
 
     await message.save();
+    console.log(`[DELETE_MESSAGE] Message successfully deleted by user ${currentUserId}`);
     return message;
   } catch (error) {
     console.error('Error deleting message:', error);
