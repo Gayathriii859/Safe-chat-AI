@@ -472,24 +472,8 @@ const MONGO_URI = process.env.MONGO_URI || process.env.DB_URI || 'mongodb://loca
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
-mongoose.connect(MONGO_URI, { 
-  useNewUrlParser: true, 
-  useUnifiedTopology: true,
-  serverSelectionTimeoutMS: 5000,    // 5 second timeout for connection
-  socketTimeoutMS: 45000,             // 45 second socket timeout
-  connectTimeoutMS: 10000             // 10 second initial connect timeout
-})
-  .then(() => {
-    logger.info('Connected to MongoDB');
-    // Start server only after DB connection succeeds
-    server.listen(PORT, () => logger.info('Backend listening on port', { port: PORT }));
-  })
-  .catch((err) => {
-    logger.error('MongoDB connection error', { error: err.message });
-    process.exit(1); // Exit if DB fails
-  });
-
-// Create HTTP server and Socket.IO server for realtime
+// ===== FIX: CREATE HTTP SERVER AND SOCKET.IO BEFORE MONGODB CONNECTION =====
+// This ensures server is ready to listen once DB connects
 const server = http.createServer(app);
 const io = new IOServer(server, {
   cors: {
@@ -770,6 +754,29 @@ io.use((socket, next) => {
     return next();
   }
 });
+
+// ===== MONGODB CONNECTION (AFTER SERVER SETUP) =====
+// Connect to MongoDB after server and Socket.IO are ready to receive connections
+mongoose.connect(MONGO_URI, { 
+  useNewUrlParser: true, 
+  useUnifiedTopology: true,
+  serverSelectionTimeoutMS: 5000,    // 5 second timeout for connection
+  socketTimeoutMS: 45000,             // 45 second socket timeout
+  connectTimeoutMS: 10000             // 10 second initial connect timeout
+})
+  .then(() => {
+    logger.info('✅ Connected to MongoDB');
+    // Start server only after DB connection succeeds
+    server.listen(PORT, () => {
+      logger.info('✅ Backend server listening on port', { port: PORT });
+      logger.info('🚀 Backend is ready to accept connections');
+    });
+  })
+  .catch((err) => {
+    logger.error('❌ MongoDB connection error', { error: err.message });
+    logger.error('❌ Backend startup failed - unable to connect to database');
+    process.exit(1); // Exit if DB fails
+  });
 
 // Register group video call handlers
 setupGroupVideoHandlers(io, groupVideoCallService, logger);
