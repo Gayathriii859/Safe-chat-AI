@@ -440,7 +440,7 @@ app.get('/uploads/:filename', authMiddleware, async (req, res) => {
 });
 
 // Validate critical environment variables at startup
-const requiredEnvVars = ['JWT_SECRET'];
+const requiredEnvVars = ['JWT_SECRET', 'REFRESH_TOKEN_SECRET'];
 try {
   validateRequiredEnvVars(requiredEnvVars);
 } catch (err) {
@@ -448,9 +448,27 @@ try {
   process.exit(1);
 }
 
+// Additional validation for token secrets
+const JWT_SECRET = process.env.JWT_SECRET;
+const REFRESH_TOKEN_SECRET = process.env.REFRESH_TOKEN_SECRET;
+
+if (JWT_SECRET.length < 32) {
+  logger.error('❌ FATAL: JWT_SECRET must be at least 32 characters');
+  process.exit(1);
+}
+
+if (REFRESH_TOKEN_SECRET.length < 32) {
+  logger.error('❌ FATAL: REFRESH_TOKEN_SECRET must be at least 32 characters');
+  process.exit(1);
+}
+
+if (JWT_SECRET === REFRESH_TOKEN_SECRET) {
+  logger.error('❌ FATAL: JWT_SECRET and REFRESH_TOKEN_SECRET must be different');
+  process.exit(1);
+}
+
 const PORT = process.env.PORT || 4000;
 const MONGO_URI = process.env.MONGO_URI || process.env.DB_URI || 'mongodb://localhost:27017/safe-chat-ai';
-const JWT_SECRET = process.env.JWT_SECRET; // Must be set - no default!
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
