@@ -28,6 +28,7 @@ const TextAnalysis = require('./models/text_analysis');
 const ToxicFlaggedMessage = require('./models/toxic_flagged_message');
 const Group = require('./models/group');
 const { GroupMembers } = require('./models/groupMembers');
+const authRouter = require('./routes/auth');
 const groupsRouter = require('./routes/groups');
 const conversationsRouter = require('./routes/conversations');
 const toxicityAlertsRouter = require('./routes/toxicityAlerts');
@@ -1676,7 +1677,9 @@ app.delete('/api/uploads/:filename', authMiddleware, (req, res) => {
   }
 });
 
-// Auth
+// Auth - DEPRECATED: Use the new authRouter mounted at /api/auth instead
+// The old handlers below are kept for reference but should not be used
+/*
 app.post('/api/auth/signup', authLimiter, async (req, res) => {
   try {
     const { email, password, username } = req.body;
@@ -1711,6 +1714,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
     res.status(500).json({ error: 'Signup failed' });
   }
 });
+*/
 
 app.post('/api/auth/signin', authLimiter, async (req, res) => {
   try {
@@ -2864,6 +2868,9 @@ const groupCreationRateLimiter = rateLimit({
   keyGenerator: (req) => req.user?._id?.toString() || req.ip,
   skip: (req) => !req.user, // Only apply to authenticated users
 });
+
+// Authentication API routes (register, login, verify email, etc.)
+app.use('/api/auth', authRouter);
 
 // Group management API routes (create groups, manage members, assign roles)
 app.use('/api/groups', authMiddleware, groupReadLimiter, groupRateLimiter, groupsRouter);

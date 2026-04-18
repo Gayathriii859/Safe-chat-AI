@@ -118,17 +118,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signUp = async (email: string, password: string, username: string) => {
     try {
+      const payload = { email, password, username };
+      console.log('Signup payload:', payload);
       const res = await fetch(`${BACKEND_URL}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, username }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
+      console.log('Signup response:', data, 'Status:', res.status);
+      
       // Do NOT auto-sign-in the user after signup. Require explicit sign-in for better UX/security.
       // Return success if the backend accepted the signup (even if it returned a token).
       if (data?.token || data?.user) {
         return { error: null };
       }
+      
+      // Handle detailed validation errors
+      if (data?.errors && Array.isArray(data.errors)) {
+        const errorMessages = data.errors.map((e: any) => `${e.field}: ${e.message}`).join(', ');
+        return { error: errorMessages };
+      }
+      
       return { error: data?.error || 'Sign up failed' };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };

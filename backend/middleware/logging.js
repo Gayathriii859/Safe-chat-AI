@@ -39,6 +39,10 @@ const morganMiddleware = morgan((tokens, req, res) => {
  * Custom logging for security events
  */
 const securityLogger = {
+  logAction: (message, ipAddress) => {
+    logger.security('Action', { message, ipAddress });
+  },
+
   logFailedLogin: (email, ipAddress, reason) => {
     logger.security('Failed login attempt', { email, ipAddress, reason });
   },

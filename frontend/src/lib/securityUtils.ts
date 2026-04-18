@@ -42,7 +42,20 @@ export const clearTokens = (): void => {
  * Secure API Call with Auto-Refresh
  */
 export const secureApiCall = async (url: string, options: RequestInit = {}): Promise<any> => {
+  // Try to get token from memory first, then from window.storage (IndexedDB)
   let token = getAccessToken();
+  
+  if (!token && typeof window !== 'undefined' && window.storage) {
+    try {
+      token = await window.storage.getItem('token');
+      // If found in storage, also cache in memory for faster access
+      if (token) {
+        setTokens(token, null);
+      }
+    } catch (e) {
+      console.debug('Failed to fetch token from storage:', e);
+    }
+  }
 
   if (!token) {
     throw new Error('Not authenticated');
@@ -73,17 +86,39 @@ export const secureApiCall = async (url: string, options: RequestInit = {}): Pro
       if (refreshResponse.ok) {
         const data = await refreshResponse.json();
         setTokens(data.accessToken, null); // null for refresh token (auto-managed)
+        // Also update window.storage
+        if (typeof window !== 'undefined' && window.storage) {
+          try {
+            await window.storage.setItem('token', data.accessToken);
+          } catch (e) {
+            console.debug('Failed to update token in storage:', e);
+          }
+        }
 
         // Retry original request with new token
         return secureApiCall(url, options);
       } else {
         // Refresh failed, logout
         clearTokens();
+        if (typeof window !== 'undefined' && window.storage) {
+          try {
+            await window.storage.removeItem('token');
+          } catch (e) {
+            console.debug('Failed to clear token from storage:', e);
+          }
+        }
         window.location.href = '/login';
         throw new Error('Session expired');
       }
     } catch (error) {
       clearTokens();
+      if (typeof window !== 'undefined' && window.storage) {
+        try {
+          await window.storage.removeItem('token');
+        } catch (e) {
+          console.debug('Failed to clear token from storage:', e);
+        }
+      }
       window.location.href = '/login';
       throw new Error('Authentication failed');
     }

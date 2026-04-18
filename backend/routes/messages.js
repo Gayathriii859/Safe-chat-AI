@@ -240,6 +240,14 @@ router.delete('/:messageId', authenticate, async (req, res) => {
     const { messageId } = req.params;
     const userId = req.user.id;
 
+    if (!userId) {
+      console.error('[DELETE_MESSAGE] No userId in request - authentication issue');
+      return res.status(401).json({
+        success: false,
+        error: 'User not authenticated'
+      });
+    }
+
     // Check if user is admin for authorization bypass
     let isAdmin = false;
     if (userId) {
@@ -262,7 +270,21 @@ router.delete('/:messageId', authenticate, async (req, res) => {
 
     console.log(`✓ Message deleted: ${messageId} by user ${userId}`);
   } catch (error) {
-    console.error('Error deleting message:', error);
+    console.error('[DELETE_MESSAGE_API] Error deleting message:', {
+      error: error.message,
+      messageId: req.params.messageId,
+      userId: req.user?.id
+    });
+    
+    // Distinguish between authorization errors and other errors
+    if (error.message && error.message.includes('not') && error.message.includes('delete')) {
+      // Authorization error
+      return res.status(403).json({
+        success: false,
+        error: error.message
+      });
+    }
+    
     res.status(400).json({
       success: false,
       error: error.message

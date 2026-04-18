@@ -30,14 +30,18 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { securityLogger } = require('../middleware/logging');
 const { validateUsernameFormat } = require('../utils/usernameService');
 
-// Rate limiting for auth endpoints
+// Rate limiting for auth endpoints - more lenient for development/testing
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 requests per window
-  skipSuccessfulRequests: true,
-  message: 'Too many login attempts, please try again later',
+  max: 50, // 50 requests per window (increased from 5 for better DX)
+  skipSuccessfulRequests: true, // Don't count successful requests
+  message: 'Too many attempts, please try again later',
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    // Rate limit by IP and email combination
+    return `${req.ip}-${req.body?.email || 'unknown'}`;
+  }
 });
 
 // Register Route
@@ -70,9 +74,62 @@ router.post(
       res.status(201).json({
         success: true,
         message: 'Registration successful. Please verify your email.',
-        userId: result.userId,
-        username: result.username,
-        email: result.email
+        user: {
+          id: result.userId,
+          username: result.username,
+          email: result.email,
+          isEmailVerified: false
+        }
+      });
+
+      // TODO: Send verification email
+      // await sendVerificationEmail(email, result.verificationToken);
+    } catch (error) {
+      securityLogger.logFailedLogin(email, ipAddress, `Registration error: ${error.message}`);
+      res.status(400).json({ 
+        success: false,
+        error: error.message 
+      });
+    }
+  })
+);
+
+// Signup Route (alias for /register for backward compatibility)
+router.post(
+  '/signup',
+  authLimiter,
+  sanitizeBody,
+  [
+    validateEmail(),
+    body('username')
+      .trim()
+      .notEmpty().withMessage('Username is required')
+      .isLength({ min: 3, max: 20 }).withMessage('Username must be 3-20 characters')
+      .matches(/^[a-zA-Z0-9_]{3,20}$/).withMessage('Username can only contain letters, numbers, and underscores'),
+    body('name')
+      .optional()
+      .trim()
+      .isLength({ min: 2, max: 100 })
+      .withMessage('Name must be between 2-100 characters'),
+    validatePasswordStrength()
+  ],
+  handleValidationErrors,
+  asyncHandler(async (req, res) => {
+    const { email, password, username, name } = req.body;
+    const ipAddress = req.ip;
+
+    try {
+      const result = await registerUser(email, password, name, username, ipAddress);
+
+      res.status(201).json({
+        success: true,
+        message: 'Registration successful. Please verify your email.',
+        user: {
+          id: result.userId,
+          username: result.username,
+          email: result.email,
+          isEmailVerified: false
+        }
       });
 
       // TODO: Send verification email

@@ -75,14 +75,25 @@ const verifyToken = (token, type = 'access') => {
  */
 const authenticate = async (req, res, next) => {
   try {
-    const token = req.headers.authorization?.split(' ')[1];
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.split(' ')[1];
 
     if (!token) {
+      console.error('[AUTH_MIDDLEWARE] No token provided in Authorization header', {
+        method: req.method,
+        path: req.path,
+        authHeader: authHeader ? 'present' : 'missing'
+      });
       return res.status(401).json({ error: 'No token provided' });
     }
 
     const decoded = verifyToken(token, 'access');
     if (!decoded) {
+      console.error('[AUTH_MIDDLEWARE] Token verification failed - invalid or expired token', {
+        method: req.method,
+        path: req.path,
+        tokenLength: token.length
+      });
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
@@ -104,23 +115,47 @@ const authenticate = async (req, res, next) => {
     }
 
     if (!user || !user.isActive) {
+      console.error('[AUTH_MIDDLEWARE] User not found or inactive', {
+        method: req.method,
+        path: req.path,
+        userId: decoded.id || decoded.userId,
+        userFound: !!user,
+        userActive: user?.isActive
+      });
       return res.status(401).json({ error: 'User not found or inactive' });
     }
 
     // Validate that user has an ID field (critical for permission checks)
     if (!user.id) {
       logger.error('User missing id field', { userId: user._id });
+      console.error('[AUTH_MIDDLEWARE] User record invalid - missing id field', {
+        mongoId: user._id,
+        email: user.email
+      });
       return res.status(401).json({ error: 'User record invalid - missing id field' });
     }
 
+    console.log('[AUTH_MIDDLEWARE] ✅ Authentication successful', {
+      method: req.method,
+      path: req.path,
+      userId: user.id,
+      email: user.email
+    });
+
     // Update last activity
     user.lastActivityAt = new Date();
-    await user.save();
+    await user.save().catch(err => {
+      console.error('[AUTH_MIDDLEWARE] Failed to update lastActivityAt:', err.message);
+    });
 
     req.user = user;
     req.userId = user.id;  // Also set for easy access
     next();
   } catch (error) {
+    console.error('[AUTH_MIDDLEWARE] Unexpected error during authentication', {
+      error: error.message,
+      stack: error.stack?.slice(0, 200)
+    });
     logger.error('Auth error', { error: error.message });
     return res.status(401).json({ error: 'Authentication failed' });
   }
