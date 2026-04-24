@@ -11,6 +11,17 @@ const User = require('../models/user');
 const Profile = require('../models/profile');
 const { authenticate } = require('../middleware/auth');
 const { getUserDisplayName } = require('../utils/usernameService');
+const {
+  verifyConversationAccess,
+  verifyGroupAccess,
+  verifyMessageOwnership
+} = require('../middleware/authorizationHelpers');
+const {
+  messageSchema,
+  sendGroupMessageSchema,
+  addReactionSchema,
+  validate
+} = require('../middleware/validationSchemas');
 
 // ===== SEND MESSAGE =====
 /**
@@ -40,6 +51,15 @@ router.post('/send', authenticate, async (req, res) => {
       });
     }
 
+    // Get sender username first (for efficiency)
+    const sender = await User.findById(userId).select('username avatar');
+    if (!sender) {
+      return res.status(400).json({
+        success: false,
+        error: 'User not found'
+      });
+    }
+
     // Create message
     const messageData = {
       user_id: userId,
@@ -63,9 +83,6 @@ router.post('/send', authenticate, async (req, res) => {
 
     const message = await messageService.createMessage(messageData);
 
-    // Get sender info
-    const sender = await User.findById(userId).select('username');
-
     res.status(201).json({
       success: true,
       message: {
@@ -73,7 +90,8 @@ router.post('/send', authenticate, async (req, res) => {
         conversationId: message.conversation_id,
         groupId: message.group_id,
         userId: message.user_id,
-        username: sender?.username || 'Unknown User',
+        username: sender.username,
+        userAvatar: sender.avatar || null,
         content: message.content,
         messageType: message.messageType,
         fileUrl: message.file_url,
@@ -113,30 +131,17 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     const chatId = conversationId || groupId;
-    const messages = await messageService.getMessages(chatId, parseInt(limit), parseInt(skip));
-
-    // Enrich with sender info
-    const enrichedMessages = await Promise.all(
-      messages.map(async (msg) => {
-        if (msg.type === 'SYSTEM') {
-          return {
-            ...msg,
-            username: 'System'
-          };
-        }
-
-        const sender = await User.findById(msg.user_id).select('username');
-        return {
-          ...msg,
-          username: sender?.username || 'Unknown User'
-        };
-      })
+    // Use the new efficient method that batches user lookups
+    const enrichedMessages = await messageService.getMessagesWithUserInfo(
+      chatId, 
+      parseInt(limit), 
+      parseInt(skip)
     );
 
     res.json({
       success: true,
       messages: enrichedMessages,
-      total: messages.length
+      total: enrichedMessages.length
     });
   } catch (error) {
     console.error('Error fetching messages:', error);
@@ -194,7 +199,7 @@ router.get('/:messageId', authenticate, async (req, res) => {
  * PATCH /api/messages/:messageId
  * Edit a message (only by sender)
  */
-router.patch('/:messageId', authenticate, async (req, res) => {
+router.patch('/:messageId', authenticate, verifyMessageOwnership, async (req, res) => {
   try {
     const { messageId } = req.params;
     const { content } = req.body;
@@ -235,7 +240,7 @@ router.patch('/:messageId', authenticate, async (req, res) => {
  * DELETE /api/messages/:messageId
  * Delete a message (soft delete - only by sender or admin)
  */
-router.delete('/:messageId', authenticate, async (req, res) => {
+router.delete('/:messageId', authenticate, verifyMessageOwnership, async (req, res) => {
   try {
     const { messageId } = req.params;
     const userId = req.user.id;
@@ -297,7 +302,7 @@ router.delete('/:messageId', authenticate, async (req, res) => {
  * POST /api/messages/:messageId/reactions
  * Add emoji reaction to message
  */
-router.post('/:messageId/reactions', authenticate, async (req, res) => {
+router.post('/:messageId/reactions', authenticate, validate(addReactionSchema), async (req, res) => {
   try {
     const { messageId } = req.params;
     const { emoji } = req.body;
@@ -465,7 +470,7 @@ router.get('/:messageId/read-receipts', authenticate, async (req, res) => {
  * GET /api/messages/search/query
  * Search messages in conversation/group
  */
-router.get('/search/:conversationId', authenticate, async (req, res) => {
+router.get('/search/:conversationId', authenticate, verifyConversationAccess('conversationId'), async (req, res) => {
   try {
     const { conversationId } = req.params;
     const { q, userId, messageType } = req.query;
@@ -502,7 +507,7 @@ router.get('/search/:conversationId', authenticate, async (req, res) => {
  * GET /api/messages/stats/:conversationId
  * Get statistics for a conversation
  */
-router.get('/stats/:conversationId', authenticate, async (req, res) => {
+router.get('/stats/:conversationId', authenticate, verifyConversationAccess('conversationId'), async (req, res) => {
   try {
     const { conversationId } = req.params;
     const stats = await messageService.getMessageStats(conversationId);

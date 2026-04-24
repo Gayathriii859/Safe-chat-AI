@@ -227,17 +227,27 @@ export default function UsersDirectory() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => {
+                        className="hover:bg-blue-50 dark:hover:bg-blue-900/50 cursor-pointer transition-all"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
                           setSelectedUserId(u.user_id);
                           setShowUserProfile(true);
                         }}
+                        title="View user profile"
                       >
                         <UserCheck className="w-4 h-4 mr-1" />
                         Profile
                       </Button>
                       <Button
                         size="sm"
-                        onClick={() => handleStartConversation(u.user_id)}
+                        className="hover:bg-green-600 dark:hover:bg-green-700 cursor-pointer transition-all"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleStartConversation(u.user_id);
+                        }}
+                        title="Start a conversation"
                       >
                         <MessageSquare className="w-4 h-4 mr-1" />
                         Message
@@ -319,17 +329,27 @@ export default function UsersDirectory() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => {
+                                className="hover:bg-blue-100 dark:hover:bg-blue-900 cursor-pointer transition-all"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
                                   setSelectedUserId(u.user_id);
                                   setShowUserProfile(true);
                                 }}
+                                title="View user profile"
                               >
                                 <UserCheck className="w-4 h-4" />
                               </Button>
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => handleStartConversation(u.user_id)}
+                                className="hover:bg-green-100 dark:hover:bg-green-900 cursor-pointer transition-all"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleStartConversation(u.user_id);
+                                }}
+                                title="Start conversation"
                               >
                                 <MessageSquare className="w-4 h-4" />
                               </Button>

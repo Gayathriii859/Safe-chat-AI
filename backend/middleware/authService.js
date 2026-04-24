@@ -149,6 +149,11 @@ const revokeAllSessions = async (userId) => {
  */
 const registerUser = async (email, password, name, username, ipAddress) => {
   try {
+    // Validate all required fields
+    if (!email || !password || !username) {
+      throw new Error('Email, password, and username are required');
+    }
+
     // Check if email exists
     let user = await User.findOne({ email: email.toLowerCase() });
     if (user) {
@@ -156,10 +161,6 @@ const registerUser = async (email, password, name, username, ipAddress) => {
     }
 
     // Validate username format
-    if (!username) {
-      throw new Error('Username is required');
-    }
-    
     const usernameValidation = validateUsernameFormat(username);
     if (!usernameValidation.valid) {
       throw new Error(usernameValidation.error);
@@ -181,18 +182,36 @@ const registerUser = async (email, password, name, username, ipAddress) => {
     const passwordHash = await hashPassword(password);
 
     // Create user
+    const userId = uuidv4();
     user = new User({
       email: email.toLowerCase(),
       username: username.toLowerCase().trim(),
       passwordHash,
-      id: uuidv4(),
+      id: userId,
       role: 'user',
       permissions: ['read:own_messages', 'create:messages'],
       isEmailVerified: false,
-      failedLoginAttempts: 0
+      failedLoginAttempts: 0,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     });
 
     await user.save();
+
+    // Create user profile immediately after user creation
+    const Profile = require('../models/profile');
+    const profile = new Profile({
+      user_id: userId,
+      username: username.toLowerCase().trim(),
+      email: email.toLowerCase(),
+      public_key: null,
+      roles: ['user'],
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    });
+
+    await profile.save();
 
     // Generate email verification token
     user.emailVerificationToken = crypto.randomBytes(32).toString('hex');
@@ -205,7 +224,8 @@ const registerUser = async (email, password, name, username, ipAddress) => {
       userId: user._id,
       username: user.username,
       email: user.email,
-      verificationToken: user.emailVerificationToken
+      verificationToken: user.emailVerificationToken,
+      success: true
     };
   } catch (error) {
     // Handle MongoDB duplicate key errors

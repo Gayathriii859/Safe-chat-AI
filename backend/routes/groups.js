@@ -13,6 +13,28 @@ const {
   formatSuccessResponse
 } = require('../middleware/groupRBAC');
 
+// ===== NEW: Authorization Helpers =====
+const {
+  verifyGroupAccess,
+  verifyGroupAdmin
+} = require('../middleware/authorizationHelpers');
+
+// ===== NEW: Rate Limiters =====
+const {
+  groupCreateLimiter,
+  groupUpdateLimiter,
+  groupMemberLimiter
+} = require('../middleware/rateLimiters');
+
+// ===== NEW: Input Validation =====
+const {
+  createGroupSchema,
+  updateGroupSchema,
+  addGroupMemberSchema,
+  removeGroupMemberSchema,
+  validate
+} = require('../middleware/validationSchemas');
+
 // ===== SYSTEM MESSAGE HELPERS =====
 const {
   createSystemMessage,
@@ -63,7 +85,7 @@ const {
  * - 409: DUPLICATE_GROUP_NAME
  * - 500: CREATION_FAILED
  */
-router.post('/create', async (req, res) => {
+router.post('/create', groupCreateLimiter, validate(createGroupSchema), async (req, res) => {
   try {
     // 1. Validate authentication
     const userId = req.user?.id;
@@ -304,9 +326,9 @@ router.get('/', async (req, res) => {
  * Response: { success: true, data: { member } }
  */
 router.post('/:groupId/add-member', 
-  verifyGroupMembership, 
-  requireAdminOrOwner,
-  verifyTargetUserExists,
+  groupMemberLimiter,
+  validate(addGroupMemberSchema),
+  verifyGroupAdmin('groupId'),
   async (req, res) => {
     try {
       const { userId } = req.body;
@@ -386,9 +408,9 @@ router.post('/:groupId/add-member',
  * Response: { success: true, message: "..." }
  */
 router.delete('/:groupId/remove-member',
-  verifyGroupMembership,
-  requireAdminOrOwner,
-  verifyTargetUserExists,
+  groupMemberLimiter,
+  validate(removeGroupMemberSchema),
+  verifyGroupAdmin('groupId'),
   async (req, res) => {
     try {
       const { userId } = req.body;
@@ -810,29 +832,39 @@ router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
     const skip = (page - 1) * limit;
 
     // Fetch messages
-    const messages = await Message.find({ group_id: groupId })
+    const messages = await Message.find({ group_id: groupId, isDeleted: false })
       .sort({ created_at: -1 })
       .skip(skip)
       .limit(limit)
       .lean();
 
-    const total = await Message.countDocuments({ group_id: groupId });
+    const total = await Message.countDocuments({ group_id: groupId, isDeleted: false });
 
-    // Fetch user profiles for message authors
-    const userIds = messages.map(m => m.user_id).filter(Boolean);
-    const Profile = require('../models/profile');
-    const profiles = await Profile.find({ user_id: { $in: userIds } }).lean();
-    const profilesById = Object.fromEntries(profiles.map(p => [p.user_id, p]));
+    // Fetch user info in a single batch query (efficient!)
+    const User = require('../models/user');
+    const userIds = [...new Set(messages.map(m => m.user_id).filter(Boolean))];
+    let usersById = {};
+    
+    if (userIds.length > 0) {
+      const users = await User.find({ _id: { $in: userIds } })
+        .select('_id username avatar')
+        .lean();
+      usersById = Object.fromEntries(users.map(u => [String(u._id), u]));
+    }
 
-    // Add profile data to messages
-    const messagesWithProfiles = messages.reverse().map(m => ({
-      ...m,
-      profiles: profilesById[m.user_id] || { username: 'Unknown' }
-    }));
+    // Add user info to messages
+    const messagesWithUserInfo = messages.reverse().map(m => {
+      const user = usersById[String(m.user_id)];
+      return {
+        ...m,
+        username: user?.username || 'Unknown User',
+        userAvatar: user?.avatar || null
+      };
+    });
 
     return res.status(200).json(
       formatSuccessResponse(
-        { messages: messagesWithProfiles, pagination: { page, limit, total } },
+        { messages: messagesWithUserInfo, pagination: { page, limit, total } },
         'Messages retrieved successfully'
       )
     );
@@ -887,8 +919,9 @@ router.get('/:groupId', verifyGroupMembership, async (req, res) => {
  * }
  */
 router.put('/:groupId',
-  verifyGroupMembership,
-  requireAdminOrOwner,
+  groupUpdateLimiter,
+  validate(updateGroupSchema),
+  verifyGroupAdmin('groupId'),
   async (req, res) => {
     try {
       const { name, description } = req.body;
@@ -953,6 +986,7 @@ router.put('/:groupId',
  * Response: { success: true, message: "..." }
  */
 router.delete('/:groupId', 
+  groupUpdateLimiter,
   verifyGroupMembership,
   requireOwner,
   async (req, res) => {

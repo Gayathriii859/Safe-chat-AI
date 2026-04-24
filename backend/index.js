@@ -2,6 +2,10 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const helmet = require('helmet');
+const mongoSanitize = require('express-mongo-sanitize');
+const compression = require('compression');
+const hpp = require('hpp');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
@@ -43,11 +47,120 @@ const { registerVideoCallHandlers } = require('./socketHandlers/videoCallHandler
 const messageService = require('./utils/messageService');
 const messagesRouter = require('./routes/messages');
 
+// ===== NEW: Authorization Helpers =====
+const {
+  verifyConversationAccess,
+  verifyGroupAccess,
+  verifyGroupAdmin,
+  verifyMessageOwnership
+} = require('./middleware/authorizationHelpers');
+
+// ===== NEW: Validation Schemas =====
+const {
+  messageSchema,
+  sendGroupMessageSchema,
+  createConversationSchema,
+  createGroupSchema,
+  updateGroupSchema,
+  validate,
+  validateQuery
+} = require('./middleware/validationSchemas');
+
+// ===== NEW: Audit Logging =====
+const auditLogger = require('./utils/auditLogger');
+
+// ===== NEW: Rate Limiters =====
+const {
+  messageSendLimiter,
+  messageReadLimiter,
+  reactionLimiter,
+  messageDeleteLimiter,
+  groupCreateLimiter,
+  groupUpdateLimiter,
+  groupMemberLimiter,
+  conversationCreateLimiter,
+  conversationReadLimiter
+} = require('./middleware/rateLimiters');
+
+// ===== NEW: Socket.IO Rate Limiting =====
+const socketIORateLimiter = require('./utils/socketIORateLimiter');
+
 const app = express();
+
+// ===== COMPREHENSIVE SECURITY MIDDLEWARE =====
+// 1. HELMET - HTTP Security Headers
+// Protects against XSS, Clickjacking, MIME sniffing, etc.
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      connectSrc: ["'self'", 'wss:', 'ws:'],
+      fontSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      mediaSrc: ["'self'"],
+      frameSrc: ["'none'"]
+    }
+  },
+  hsts: {
+    maxAge: 31536000, // 1 year
+    includeSubDomains: true,
+    preload: true
+  },
+  frameguard: { action: 'deny' },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  noSniff: true,
+  xssFilter: true,
+  dnsPrefetchControl: { allow: false },
+  permittedCrossDomainPolicies: false
+}));
+
+// 2. COMPRESSION - GZIP Response Compression
+// Reduces response payload size for better usability
+app.use(compression({
+  level: 6,
+  threshold: 1024, // Only compress responses > 1KB
+  filter: (req, res) => {
+    if (req.headers['x-no-compression']) {
+      return false;
+    }
+    return compression.filter(req, res);
+  }
+}));
+
+// 3. EXPRESS JSON - Body Parser (increased limit for file uploads)
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// 4. MONGODB SANITIZATION - NoSQL Injection Prevention
+// Prevents injection attacks by sanitizing user input
+app.use(mongoSanitize({
+  replaceWith: '_',
+  onSanitize: ({ req, key }) => {
+    console.warn(`[SECURITY] Potential NoSQL injection attempt detected on key: ${key}`);
+  }
+}));
+
+// 5. HPP - HTTP Parameter Pollution Prevention
+// Prevents HPP attacks by whitelisting safe parameters
+app.use(hpp({
+  whitelist: [
+    'sort',
+    'fields',
+    'filter',
+    'page',
+    'limit',
+    'offset',
+    'search',
+    'type'
+  ]
+}));
 
 // Initialize video calling services
 const videoCallService = new VideoCallingService();
-const groupVideoCallService = GroupVideoCalling; // Already instantiated in groupVideoCalling.js
+const groupVideoCallService = GroupVideoCalling;
 
 // CORS configuration for production and development
 const allowedOrigins = [
@@ -87,8 +200,6 @@ app.use(cors({
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
   maxAge: 3600
 }));
-
-app.use(express.json());
 
 // ===== SECURITY FIX: Global Rate Limiting =====
 // HIGH: Prevent brute force attacks and DoS
@@ -169,12 +280,23 @@ const authMiddleware = async (req, res, next) => {
     const auth = req.headers.authorization;
     if (!auth) {
       logger.warn('Auth: No authorization header');
+      // ✅ NEW: Audit failed auth attempt
+      auditLogger.log('FAILED_AUTH', 'anonymous', {
+        reason: 'Missing token',
+        ip: req.ip,
+        path: req.path
+      });
       return res.status(401).json({ error: 'Missing token' });
     }
     
     const token = auth.replace('Bearer ', '').trim();
     if (!token) {
       logger.warn('Auth: Empty token after parsing');
+      auditLogger.log('FAILED_AUTH', 'anonymous', {
+        reason: 'Empty token',
+        ip: req.ip,
+        path: req.path
+      });
       return res.status(401).json({ error: 'Invalid token format' });
     }
 
@@ -184,11 +306,20 @@ const authMiddleware = async (req, res, next) => {
       payload = jwt.verify(token, JWT_SECRET);
     } catch (verifyErr) {
       logger.warn('Auth: JWT verification failed', { error: verifyErr.message });
+      auditLogger.log('FAILED_AUTH', 'anonymous', {
+        reason: 'Invalid token',
+        error: verifyErr.message,
+        ip: req.ip
+      });
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
     if (!payload) {
       logger.warn('Auth: JWT payload is empty');
+      auditLogger.log('FAILED_AUTH', 'anonymous', {
+        reason: 'Empty payload',
+        ip: req.ip
+      });
       return res.status(401).json({ error: 'Invalid token' });
     }
 
@@ -220,21 +351,35 @@ const authMiddleware = async (req, res, next) => {
 
     if (!user) {
       logger.warn('Auth: User not found in database', { payloadIds: { id: payload.id, _id: payload._id, userId: payload.userId } });
+      auditLogger.log('FAILED_AUTH', payload.id, {
+        reason: 'User not found',
+        ip: req.ip
+      });
       return res.status(401).json({ error: 'User not found' });
     }
 
     // Check if user is active
     if (user.isActive === false) {
       logger.warn('Auth: User account is inactive', { email: user.email });
+      auditLogger.log('ACCOUNT_LOCKED', user.id, {
+        reason: 'Account inactive',
+        email: user.email
+      });
       return res.status(401).json({ error: 'User account is inactive' });
     }
 
     req.user = user;
+    // ✅ NEW: Audit successful authentication
+    auditLogger.logAuth(user.id, true, { path: req.path });
     next();
   } catch (err) {
     logger.error('Auth middleware error', {
       message: err.message,
       name: err.name,
+    });
+    auditLogger.log('FAILED_AUTH', 'anonymous', {
+      reason: 'Middleware error',
+      error: err.message
     });
     return res.status(401).json({ error: 'Authentication failed' });
   }
@@ -863,6 +1008,18 @@ io.on('connection', (socket) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
       
+      // ✅ NEW: Rate limiting (30 messages per minute)
+      if (socketIORateLimiter.checkLimit(socket.userId, 'send_message', 30)) {
+        const remaining = socketIORateLimiter.getRemaining(socket.userId, 'send_message', 30);
+        return socket.emit('error', { 
+          error: 'rate_limited', 
+          message: 'Too many messages, please slow down',
+          remaining,
+          client_temp_id: payload?.client_temp_id,
+          timestamp: new Date().toISOString()
+        });
+      }
+      
       // Validate payload is an object
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return socket.emit('error', { error: 'invalid_payload', message: 'Payload must be an object' });
@@ -917,6 +1074,18 @@ io.on('connection', (socket) => {
   socket.on('send_group_message', async (payload) => {
     try {
       if (!socket.userId) return socket.emit('error', { error: 'unauthorized', timestamp: new Date().toISOString() });
+      
+      // ✅ NEW: Rate limiting (30 messages per minute)
+      if (socketIORateLimiter.checkLimit(socket.userId, 'send_group_message', 30)) {
+        const remaining = socketIORateLimiter.getRemaining(socket.userId, 'send_group_message', 30);
+        return socket.emit('error', { 
+          error: 'rate_limited', 
+          message: 'Too many messages, please slow down',
+          remaining,
+          client_temp_id: payload?.client_temp_id,
+          timestamp: new Date().toISOString()
+        });
+      }
       
       // Validate payload is an object
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -1907,11 +2076,55 @@ app.post('/api/auth/google', async (req, res) => {
 // ===== SECURITY FIX: Add authorization to profile retrieval =====
 // Prevent direct object reference vulnerabilities (IDOR)
 app.get('/api/profiles/:id', authMiddleware, async (req, res) => {
-  const profile = await Profile.findOne({ user_id: req.params.id }).lean();
-  if (!profile) {
-    return res.status(404).json({ error: 'Profile not found' });
+  try {
+    const userId = req.params.id;
+    
+    // Verify user exists (query by custom 'id' field, not MongoDB _id)
+    const user = await User.findOne({ id: userId }).lean();
+    if (!user) {
+      return res.status(404).json({ 
+        success: false,
+        error: 'User not found' 
+      });
+    }
+
+    let profile = await Profile.findOne({ user_id: userId }).lean();
+    
+    // If profile doesn't exist, create one from user data
+    if (!profile) {
+      console.warn(`[PROFILE] Creating missing profile for user ${userId}`);
+      profile = new Profile({
+        user_id: userId,
+        username: user.username || 'Unknown',
+        email: user.email,
+        public_key: null,
+        roles: [user.role || 'user'],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      });
+      await profile.save();
+      profile = profile.toObject();
+    }
+
+    res.json({ 
+      success: true,
+      profile: {
+        user_id: profile.user_id,
+        username: profile.username,
+        email: profile.email,
+        public_key: profile.public_key,
+        roles: profile.roles,
+        created_at: profile.created_at
+      }
+    });
+  } catch (err) {
+    console.error('[PROFILE] Error fetching profile:', err);
+    res.status(500).json({ 
+      success: false,
+      error: 'Failed to fetch profile',
+      message: err.message
+    });
   }
-  res.json({ profile });
 });
 
 // ===== SECURITY FIX: Require authentication for profile listing =====
@@ -2452,7 +2665,7 @@ app.post('/api/conversations', authMiddleware, async (req, res) => {
   res.json({ data: convo });
 });
 
-app.get('/api/conversations', authMiddleware, async (req, res) => {
+app.get('/api/conversations', authMiddleware, conversationReadLimiter, async (req, res) => {
   // list conversations for authenticated user
   const userId = req.user.id;
   const convos = await Conversation.find({ participant_ids: userId }).sort({ last_message_at: -1 }).lean();
@@ -2504,36 +2717,10 @@ app.get('/api/conversations', authMiddleware, async (req, res) => {
   res.json({ data: result });
 });
 
-app.get('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
+app.get('/api/conversations/:id/messages', authMiddleware, messageReadLimiter, verifyConversationAccess('id'), async (req, res) => {
   try {
     const convId = req.params.id;
     const userId = req.user?.id;
-    
-    if (!userId) {
-      return res.status(401).json({ error: 'User ID not found in request' });
-    }
-    
-    if (!convId) {
-      return res.status(400).json({ error: 'Conversation ID required' });
-    }
-
-    // Use helper to find conversation by id or _id
-    const conv = await findConversation(convId, { logError: true });
-    
-    if (!conv) {
-      return res.status(404).json({ error: 'conversation not found' });
-    }
-    
-    // Verify user is a participant
-    if (!Array.isArray(conv.participant_ids)) {
-      logger.error('Conversation missing participant_ids', { conversationId: conv._id });
-      return res.status(500).json({ error: 'Conversation data corrupted' });
-    }
-    
-    if (!conv.participant_ids.includes(userId)) {
-      logger.warn('User not participant', { userId, conversationId: convId, participants: conv.participant_ids });
-      return res.status(403).json({ error: 'forbidden' });
-    }
     
     // Fetch messages
     const msgs = await Message.find({ conversation_id: convId }).sort({ created_at: 1 }).lean();
@@ -2587,34 +2774,38 @@ app.delete('/api/conversations/:id/messages', authMiddleware, async (req, res) =
   }
 });
 
-app.post('/api/conversations/:id/messages', authMiddleware, async (req, res) => {
-  const convId = req.params.id;
-  // Expect encrypted payload or plaintext or file attachment
-  const { content, ciphertext, nonce, sender_pubkey, file_url } = req.body || {};
-  // verify membership
-  const conv = await Conversation.findOne({ id: convId }).lean();
-  if (!conv) return res.status(404).json({ error: 'conversation not found' });
-  if (!Array.isArray(conv.participant_ids) || !conv.participant_ids.includes(req.user.id)) return res.status(403).json({ error: 'forbidden' });
-  if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) return res.status(400).json({ error: 'missing_encrypted_payload_or_content' });
-  const recipientId = (conv.participant_ids || []).find((participantId) => participantId !== req.user.id) || null;
-  const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
-    senderId: req.user.id,
-    payload: req.body || {},
-    conversationId: convId,
-    recipientId,
-  });
-  await Conversation.findOneAndUpdate({ id: convId }, { last_message_at: new Date().toISOString() });
-  await emitMessageDelivery({
-    senderSocket: null,
-    senderId: req.user.id,
-    recipientId,
-    conversationId: convId,
-    payloadOut,
-    senderProfile,
-    decision,
-  });
-  res.json({ data: message, blocked: decision.is_quarantined });
-});
+app.post('/api/conversations/:id/messages', 
+  authMiddleware,
+  messageSendLimiter,
+  verifyConversationAccess('id'),
+  validate(messageSchema),
+  async (req, res) => {
+    const convId = req.params.id;
+    const { content, ciphertext, nonce, sender_pubkey, file_url } = req.body || {};
+    
+    const recipientId = (req.conversation.participant_ids || []).find((participantId) => participantId !== req.user.id) || null;
+    const { message, payloadOut, decision, senderProfile } = await persistModeratedMessage({
+      senderId: req.user.id,
+      payload: req.body || {},
+      conversationId: convId,
+      recipientId,
+    });
+    
+    await Conversation.findOneAndUpdate({ id: convId }, { last_message_at: new Date().toISOString() });
+    
+    await emitMessageDelivery({
+      senderSocket: null,
+      senderId: req.user.id,
+      recipientId,
+      conversationId: convId,
+      payloadOut,
+      senderProfile,
+      decision,
+    });
+    
+    res.json({ data: message, blocked: decision.is_quarantined });
+  }
+);
 
 // Moderation actions
 app.post('/api/moderation_actions', authMiddleware, async (req, res) => {

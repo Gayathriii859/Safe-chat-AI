@@ -37,18 +37,29 @@ router.post("/analyze/content", analysisLimiter, async (req, res) => {
   try {
     const { text, mode = "moderate", context = "content" } = req.body;
 
-    // Validation
+    // ===== COMPREHENSIVE VALIDATION =====
     if (!text || typeof text !== "string") {
       return res.status(400).json({
         success: false,
         error: "Text content is required",
+        code: "INVALID_TEXT"
       });
     }
 
-    if (text.length === 0 || text.length > 10000) {
+    const trimmedText = text.trim();
+    if (trimmedText.length === 0) {
       return res.status(400).json({
         success: false,
-        error: "Text must be between 1 and 10000 characters",
+        error: "Text cannot be empty",
+        code: "EMPTY_TEXT"
+      });
+    }
+
+    if (trimmedText.length > 10000) {
+      return res.status(400).json({
+        success: false,
+        error: "Text must not exceed 10000 characters",
+        code: "TEXT_TOO_LONG"
       });
     }
 
@@ -58,61 +69,85 @@ router.post("/analyze/content", analysisLimiter, async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "Invalid mode. Must be: strict, moderate, or lenient",
+        code: "INVALID_MODE"
       });
     }
 
-    // Get threshold based on mode
+    // ===== GET THRESHOLD BASED ON MODE =====
     const thresholds = {
-      strict: 0.45,    // Matches production model default
-      moderate: 0.55,  // Balanced
-      lenient: 0.70,   // Only clear violations
+      strict: 0.45,    // Very sensitive
+      moderate: 0.55,  // Balanced (default)
+      lenient: 0.70,   // Less sensitive
     };
     const threshold = thresholds[mode];
 
-    // Analyze text
-    const analysis = await performToxicityAnalysis(text);
+    // ===== ANALYZE TEXT FOR TOXICITY =====
+    let analysis;
+    try {
+      analysis = await performToxicityAnalysis(trimmedText);
+    } catch (analysisErr) {
+      console.error("[ANALYSIS] Toxicity analysis failed:", analysisErr);
+      return res.status(500).json({
+        success: false,
+        error: "Text analysis service unavailable",
+        code: "ANALYSIS_FAILED",
+        message: analysisErr.message
+      });
+    }
 
     if (!analysis || analysis.success === false) {
       return res.status(500).json({
         success: false,
-        error: "Analysis failed",
+        error: "Analysis failed - unable to process content",
+        code: "ANALYSIS_ERROR"
       });
     }
 
-    // Determine if flagged based on mode
+    // ===== DETERMINE IF FLAGGED BASED ON MODE =====
     const isFlagged = analysis.toxicity_score >= threshold;
+    const riskLevel = getRiskLevel(analysis.toxicity_score);
 
-    // Use censored text from ML result if available, otherwise just use original
-    const display_text = isFlagged ? (analysis.censored_text || text) : text;
+    // Use censored text from ML if flagged, otherwise original
+    const display_text = isFlagged && analysis.censored_text 
+      ? analysis.censored_text 
+      : trimmedText;
 
-    // Build response
+    // ===== BUILD COMPREHENSIVE RESPONSE =====
     const response = {
       success: true,
-      text: display_text.substring(0, 1000) + (display_text.length > 1000 ? "..." : ""),
+      text: display_text.substring(0, 1000) + (display_text.length > 1000 ? "...[truncated]" : ""),
       analysis: {
-        primary_category: analysis.primary_category,
+        toxicity_score: parseFloat(analysis.toxicity_score.toFixed(4)),
+        primary_category: analysis.primary_category || "unknown",
+        categories: analysis.categories || {},
+        emotions: analysis.emotions || [],
+        severity: analysis.severity || "low"
       },
       detection: {
         flagged: isFlagged,
         mode: mode,
         threshold: threshold,
-        risk_level: getRiskLevel(analysis.toxicity_score),
+        risk_level: riskLevel,
+        confidence: parseFloat(((1 - Math.abs(analysis.toxicity_score - threshold)) * 100).toFixed(2)) + "%"
       },
       context: context,
       timestamp: new Date().toISOString(),
     };
 
-    // Add recommendations
+    // ===== ADD RECOMMENDATIONS IF FLAGGED =====
     if (isFlagged) {
       response.recommendations = getRecommendations(analysis.primary_category, mode);
+      response.actions = getActions(riskLevel);
     }
 
     res.json(response);
   } catch (error) {
-    console.error("Error analyzing content:", error);
+    console.error("[CONTENT_ANALYSIS] Unexpected error:", error);
     res.status(500).json({
       success: false,
       error: "Internal server error",
+      code: "INTERNAL_ERROR",
+      message: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
@@ -184,6 +219,46 @@ function getRiskLevel(score) {
   if (score >= 0.50) return "MEDIUM";
   if (score >= 0.30) return "LOW";
   return "SAFE";
+}
+
+/**
+ * Get recommended actions based on risk level
+ */
+function getActions(riskLevel) {
+  const actions = {
+    CRITICAL: {
+      immediate: "Remove content",
+      user: "Suspend account",
+      escalate: "Report to authorities if threatening",
+      notify: "Notify moderators immediately"
+    },
+    HIGH: {
+      immediate: "Quarantine content for review",
+      user: "Issue warning",
+      escalate: "Escalate to moderators",
+      notify: "Document incident"
+    },
+    MEDIUM: {
+      immediate: "Flag for human review",
+      user: "Monitor user activity",
+      escalate: "Review if pattern detected",
+      notify: "Alert on dashboard"
+    },
+    LOW: {
+      immediate: "Monitor",
+      user: "No action required",
+      escalate: "Track trends",
+      notify: "Log for analytics"
+    },
+    SAFE: {
+      immediate: "Allow",
+      user: "No action required",
+      escalate: "None",
+      notify: "None"
+    }
+  };
+
+  return actions[riskLevel] || actions.MEDIUM;
 }
 
 function getRecommendations(category, mode) {

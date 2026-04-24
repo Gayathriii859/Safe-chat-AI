@@ -18,23 +18,23 @@ const { getUserDisplayName } = require('./usernameService');
  */
 async function generateSystemMessage(action, actorId, groupId, targetId = null, additionalInfo = null) {
   try {
-    // Fetch actor's username
-    const actor = await User.findById(actorId).select('username');
-    const actorName = actor ? actor.username : 'Unknown User';
+    // Batch fetch users to avoid N+1 queries
+    const userIds = [actorId, targetId].filter(Boolean);
+    const users = await User.find({ _id: { $in: userIds } }).select('_id username').lean();
+    const usersById = Object.fromEntries(users.map(u => [String(u._id), u]));
+
+    const actorName = usersById[String(actorId)]?.username || 'Unknown User';
+    const targetName = targetId ? (usersById[String(targetId)]?.username || 'Unknown User') : null;
 
     let message = '';
 
     switch (action) {
       case 'MEMBER_ADDED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} added ${targetName}`;
         break;
       }
 
       case 'MEMBER_REMOVED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} removed ${targetName}`;
         break;
       }
@@ -45,15 +45,11 @@ async function generateSystemMessage(action, actorId, groupId, targetId = null, 
       }
 
       case 'MEMBER_PROMOTED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} promoted ${targetName} to admin`;
         break;
       }
 
       case 'MEMBER_DEMOTED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} demoted ${targetName}`;
         break;
       }
@@ -81,15 +77,11 @@ async function generateSystemMessage(action, actorId, groupId, targetId = null, 
       }
 
       case 'ADMIN_RIGHTS_GRANTED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} made ${targetName} an admin`;
         break;
       }
 
       case 'ADMIN_RIGHTS_REVOKED': {
-        const target = await User.findById(targetId).select('username');
-        const targetName = target ? target.username : 'Unknown User';
         message = `${actorName} removed admin rights from ${targetName}`;
         break;
       }

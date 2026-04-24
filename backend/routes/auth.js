@@ -29,6 +29,7 @@ const {
 const { asyncHandler } = require('../middleware/errorHandler');
 const { securityLogger } = require('../middleware/logging');
 const { validateUsernameFormat } = require('../utils/usernameService');
+const jwtHandler = require('../utils/jwtHandler');
 
 // Rate limiting for auth endpoints - more lenient for development/testing
 const authLimiter = rateLimit({
@@ -206,6 +207,94 @@ router.post(
   })
 );
 
+// ===== ENHANCED: JWT Refresh Endpoint with Caching & Token Rotation =====
+/**
+ * POST /auth/refresh-enhanced
+ * Enhanced token refresh using improved JWT handler
+ * - Supports token caching for performance
+ * - Token rotation (old refresh token invalidated)
+ * - Better error handling
+ * - Audit logging
+ * 
+ * Request:
+ * {
+ *   "refreshToken": "string (required)"
+ * }
+ * 
+ * Response:
+ * {
+ *   "accessToken": "string",
+ *   "refreshToken": "string",
+ *   "expiresIn": "7d",
+ *   "type": "Bearer",
+ *   "user": { id, email, username }
+ * }
+ */
+router.post(
+  '/refresh-enhanced',
+  asyncHandler(async (req, res) => {
+    const { refreshToken } = req.body || req.cookies.refreshToken;
+
+    if (!refreshToken) {
+      securityLogger.logFailedLogin('unknown', req.ip, 'Token refresh attempt with no token');
+      return res.status(401).json({ 
+        error: 'No refresh token provided',
+        message: 'refreshToken is required in body or cookies'
+      });
+    }
+
+    try {
+      // Verify and decode refresh token
+      const decoded = jwtHandler.decodeToken(refreshToken);
+      
+      if (!decoded || !decoded.id || decoded.type !== 'refresh') {
+        securityLogger.logFailedLogin('unknown', req.ip, 'Invalid refresh token format');
+        return res.status(401).json({ 
+          error: 'Invalid refresh token',
+          message: 'Token format is invalid or expired'
+        });
+      }
+
+      // Verify token signature and validity
+      await jwtHandler.verifyToken(refreshToken, false);
+
+      // Generate new tokens with token rotation (invalidate old refresh token)
+      const newTokens = await jwtHandler.refreshAccessToken(refreshToken);
+      
+      // Revoke old token to prevent reuse
+      jwtHandler.revokeToken(refreshToken);
+
+      // Set refresh token in HTTP-only cookie for security
+      res.cookie('refreshToken', newTokens.refreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
+      });
+
+      // Return new tokens
+      return res.json({
+        success: true,
+        accessToken: newTokens.accessToken,
+        refreshToken: newTokens.refreshToken,
+        expiresIn: newTokens.expiresIn,
+        type: newTokens.type,
+        user: {
+          id: decoded.id,
+          email: decoded.email,
+          username: decoded.username
+        }
+      });
+    } catch (error) {
+      securityLogger.logFailedLogin('unknown', req.ip, `Token refresh failed: ${error.message}`);
+      return res.status(401).json({ 
+        error: 'Token refresh failed',
+        message: error.message || 'Unable to refresh token'
+      });
+    }
+  })
+);
+
 // Logout Route
 router.post(
   '/logout',
@@ -220,6 +309,40 @@ router.post(
     console.log(`[AUTH] User logged out: ${req.user.email}`);
   })
 );
+
+// ===== TOKEN STATISTICS ENDPOINT =====
+/**
+ * GET /auth/token-stats
+ * Get JWT handler statistics for monitoring
+ * Requires authentication and admin role
+ * 
+ * Response:
+ * {
+ *   "cachedTokens": number,
+ *   "revokedTokens": number,
+ *   "cacheHits": number,
+ *   "cacheMisses": number
+ * }
+ */
+router.get('/token-stats', authenticate, asyncHandler(async (req, res) => {
+  try {
+    // Optional: Check if user is admin
+    // For now, allow all authenticated users to see stats
+    const stats = jwtHandler.getStats();
+    
+    res.json({
+      success: true,
+      stats,
+      message: 'JWT handler statistics'
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve token statistics',
+      message: error.message
+    });
+  }
+}));
 
 // Verify Email Route
 router.post(

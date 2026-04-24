@@ -92,6 +92,63 @@ async function getMessages(conversationId, limit = 50, skip = 0, includeDeleted 
   }
 }
 
+/**
+ * Get messages for conversation or group WITH sender usernames (efficient batch lookup)
+ * @param {String} conversationId - Conversation ID or Group ID
+ * @param {Number} limit - Number of messages to fetch
+ * @param {Number} skip - Number of messages to skip (pagination)
+ * @param {Boolean} includeDeleted - Include deleted messages
+ * @returns {Promise<Array>} Array of messages with username and avatar data
+ */
+async function getMessagesWithUserInfo(conversationId, limit = 50, skip = 0, includeDeleted = false) {
+  try {
+    const User = require('../models/user');
+    
+    const query = {
+      $or: [
+        { conversation_id: conversationId },
+        { group_id: conversationId }
+      ]
+    };
+
+    if (!includeDeleted) {
+      query.isDeleted = false;
+    }
+
+    // Fetch messages
+    const messages = await Message.find(query)
+      .sort({ created_at: -1 })
+      .limit(limit)
+      .skip(skip)
+      .lean();
+
+    // Extract unique user IDs for batch lookup
+    const userIds = [...new Set(messages.map(m => m.user_id).filter(Boolean))];
+
+    // Batch fetch all users at once (solves N+1 problem)
+    let usersById = {};
+    if (userIds.length > 0) {
+      const users = await User.find({ _id: { $in: userIds } }).select('_id username avatar').lean();
+      usersById = Object.fromEntries(users.map(u => [String(u._id), u]));
+    }
+
+    // Enrich messages with user info
+    const enrichedMessages = messages.map(msg => {
+      const user = usersById[String(msg.user_id)];
+      return {
+        ...msg,
+        username: user?.username || 'Unknown User',
+        userAvatar: user?.avatar || null
+      };
+    });
+
+    return enrichedMessages.reverse(); // Return in chronological order
+  } catch (error) {
+    console.error('Error getting messages with user info:', error);
+    throw error;
+  }
+}
+
 // ===== MESSAGE REACTIONS =====
 
 /**
@@ -539,6 +596,7 @@ module.exports = {
   createMessage,
   getMessageById,
   getMessages,
+  getMessagesWithUserInfo,
   addReaction,
   removeReaction,
   getReactions,
