@@ -462,12 +462,23 @@ router.delete('/:groupId/remove-member',
     try {
       const { userId } = req.body;
       const performingUserId = req.user.id;
-      const performingRole = req.memberData.role;
+      const performingRole = req.memberData?.role;
       const groupId = req.params.groupId;
 
       if (!userId) {
         return res.status(400).json(
           formatErrorResponse('INVALID_REQUEST', 'User ID is required')
+        );
+      }
+
+      if (!performingRole) {
+        console.error('[Groups] Error in DELETE /remove-member: Missing memberData.role', {
+          userId: performingUserId,
+          groupId,
+          memberData: req.memberData
+        });
+        return res.status(403).json(
+          formatErrorResponse('INSUFFICIENT_PERMISSIONS', 'Failed to verify your permissions')
         );
       }
 

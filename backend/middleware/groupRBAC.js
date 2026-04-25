@@ -53,6 +53,13 @@ const verifyGroupMembership = async (req, res, next) => {
     // Find the group
     const group = await Group.findOne({ id: groupId });
     if (!group) {
+      logger.error('[GroupRBAC] Group not found', {
+        groupId,
+        userId,
+        method: req.method,
+        path: req.path,
+        url: req.originalUrl
+      });
       return res.status(404).json({
         success: false,
         error: 'GROUP_NOT_FOUND',
