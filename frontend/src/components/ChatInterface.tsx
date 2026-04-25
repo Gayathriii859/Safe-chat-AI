@@ -2510,7 +2510,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                               <div className="flex items-center gap-3 flex-1 min-w-0">
                                 <div className="relative flex-shrink-0">
                                   <div className="w-11 h-11 md:w-12 md:h-12 rounded-full bg-primary/20 flex items-center justify-center text-sm md:text-base font-semibold text-primary-foreground">
-                                    {name.charAt(0).toUpperCase()}
+                                    {(name || 'U').charAt(0).toUpperCase()}
                                   </div>
                                   {isOnline && (
                                     <div className="absolute bottom-0 right-0 w-3 h-3 md:w-3.5 md:h-3.5 bg-green-500 rounded-full border-2 border-card"></div>

@@ -147,9 +147,9 @@ const MLMetrics = () => {
   const modelComparison = Array.from(
     new Map(
       Object.entries(metrics.models || {}).map(([name, data]) => [
-        name.replace(/_/g, ' ').toUpperCase(),
+        (name || 'Unknown').replace(/_/g, ' ').toUpperCase(),
         {
-          name: name.replace(/_/g, ' ').toUpperCase(),
+          name: (name || 'Unknown').replace(/_/g, ' ').toUpperCase(),
           accuracy: (data.accuracy || 0) * 100,
           precision: (data.precision || 0) * 100,
           recall: (data.recall || 0) * 100,
@@ -167,7 +167,7 @@ const MLMetrics = () => {
       return !['accuracy', 'macro avg', 'weighted avg', 'avg / total'].includes(lowerKey);
     })
     .map(([className, data]: [string, any]) => ({
-      class: className.replace(/_/g, ' ').toUpperCase(),
+      class: (className || 'Unknown').replace(/_/g, ' ').toUpperCase(),
       precision: Number(data.precision ?? 0),
       recall: Number(data.recall ?? 0),
       f1: Number(data['f1-score'] ?? 0),

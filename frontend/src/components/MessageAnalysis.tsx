@@ -58,7 +58,7 @@ const MessageAnalysis = ({ analysis, messageId, content, hideDetails }: MessageA
   };
 
   const getEmotionColor = (emotion: string) => {
-    const emotionLower = emotion.toLowerCase();
+    const emotionLower = (emotion || '').toLowerCase();
     if (emotionLower.includes('anger') || emotionLower.includes('angry')) return 'hsl(var(--emotion-anger))';
     if (emotionLower.includes('joy') || emotionLower.includes('happy')) return 'hsl(var(--emotion-joy))';
     if (emotionLower.includes('sad')) return 'hsl(var(--emotion-sadness))';

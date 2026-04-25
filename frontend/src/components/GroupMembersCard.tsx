@@ -176,7 +176,7 @@ export default function GroupMembersCard({
                           member.role
                         )}`}
                       >
-                        {member.role.charAt(0).toUpperCase() + member.role.slice(1)}
+                        {member.role ? member.role.charAt(0).toUpperCase() + member.role.slice(1) : 'Member'}
                       </span>
                     </div>
                   </div>

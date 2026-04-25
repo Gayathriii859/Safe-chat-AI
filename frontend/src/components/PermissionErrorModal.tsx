@@ -129,7 +129,7 @@ export const PermissionErrorModal: React.FC<PermissionErrorModalProps> = ({
                       </div>
                       <button
                         onClick={() =>
-                          handleCopyStep(index, step.replace(/^\d+\.\s/, ''))
+                          handleCopyStep(index, (step || '').replace(/^\d+\.\s/, ''))
                         }
                         className="flex-shrink-0 p-2 hover:bg-gray-200 rounded-lg transition-colors"
                         title="Copy step"

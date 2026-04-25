@@ -194,7 +194,7 @@ const ContentAnalyzer: React.FC = () => {
                   <div className="bg-slate-700 p-4 rounded-lg">
                     <div className="text-sm text-gray-400">Category</div>
                     <div className="text-lg font-semibold text-white capitalize">
-                      {textResult.analysis.primary_category.replace(/_/g, ' ')}
+                      {(textResult.analysis.primary_category || 'unknown').replace(/_/g, ' ')}
                     </div>
                   </div>
                 </div>

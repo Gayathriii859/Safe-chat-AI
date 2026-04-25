@@ -175,7 +175,7 @@ export const formatDisplayName = (name: string, suffix?: string): string => {
  * GET INITIAL FOR AVATAR
  */
 export const getAvatarInitial = (displayName: string): string => {
-  return displayName.charAt(0).toUpperCase() || 'A';
+  return (displayName && displayName.charAt(0).toUpperCase()) || 'A';
 };
 
 /**

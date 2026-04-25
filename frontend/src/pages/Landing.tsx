@@ -32,7 +32,7 @@ const Landing = () => {
                     <User className="w-3.5 h-3.5 text-primary" />
                   </div>
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200 group-hover:text-primary truncate max-w-[80px]">
-                    {user.username || user.email?.split('@')[0] || 'User'}
+                    {user.username || (user.email && user.email.split('@')[0]) || 'User'}
                   </span>
                 </Link>
               </div>

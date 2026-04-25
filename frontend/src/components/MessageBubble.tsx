@@ -41,7 +41,7 @@ export const MessageBubble = React.memo(({
   };
   
   const toxicityColor = getToxicityColor();
-  const avatarLetter = (username.charAt(0) || '?').toUpperCase();
+  const avatarLetter = ((username && username.charAt(0)) || '?').toUpperCase();
   
   return (
     <div
