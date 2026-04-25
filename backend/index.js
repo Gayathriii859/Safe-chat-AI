@@ -1181,7 +1181,7 @@ io.on('connection', (socket) => {
         return socket.emit('error', { error: 'group_not_found', client_temp_id });
       }
 
-      const membership = await GroupMembers.findOne({ group_id, user_id: socket.userId }).lean();
+      const membership = await GroupMembers.findOne({ groupId: group._id, userId: socket.userId }).lean();
       if (!membership) {
         return socket.emit('error', { error: 'not_group_member', client_temp_id });
       }
@@ -1241,29 +1241,34 @@ io.on('connection', (socket) => {
       if (!socket.userId) return;
       
       // Note: GroupMembers and Group are already imported at the top of the file
-      let membership = await GroupMembers.findOne({ group_id: groupId, user_id: socket.userId }).lean();
+      // First, find the group by its UUID id to get the MongoDB _id
+      const group = await Group.findOne({ id: groupId }).lean();
+      if (!group) {
+        logger.warn('join_group: Group not found', { groupId, userId: socket.userId });
+        return;
+      }
+
+      // Query membership using groupId (MongoDB ObjectId) and userId
+      let membership = await GroupMembers.findOne({ 
+        groupId: group._id, 
+        userId: socket.userId 
+      }).lean();
       
       // If user is not a member, attempt to auto-add them as a regular member
       // This handles cases where group access is public or user should auto-join
       if (!membership) {
         try {
-          const group = await Group.findOne({ id: groupId }).lean();
-          if (!group) {
-            logger.warn('join_group: Group not found', { groupId });
-            return;
-          }
-
           // Auto-add user as member to the group (for public groups or auto-join scenarios)
           const memberId = uuidv4();
           await GroupMembers.create({
             id: memberId,
-            group_id: groupId,
-            user_id: socket.userId,
-            role: 'member'
+            groupId: group._id,  // Use MongoDB ObjectId, not UUID
+            userId: socket.userId,
+            role: 'MEMBER'  // Use enum constant
           });
           
-          membership = { group_id: groupId, user_id: socket.userId, role: 'member' };
-          logger.info('auto_added_user_to_group', { groupId, userId: socket.userId });
+          membership = { groupId: group._id, userId: socket.userId, role: 'MEMBER' };
+          logger.info('auto_added_user_to_group', { groupId, groupMongoId: group._id, userId: socket.userId });
         } catch (addError) {
           // If auto-add fails, user is definitely not a member
           logger.warn('join_group: Failed to auto-add user', { groupId, userId: socket.userId, error: addError.message });
@@ -1280,7 +1285,7 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
-      logger.warn('join_group error', { error: err.message, groupId });
+      logger.warn('join_group error', { error: err.message, groupId, userId: socket.userId });
     }
   });
 
@@ -1302,8 +1307,14 @@ io.on('connection', (socket) => {
   socket.on('group_typing_start', async ({ group_id }) => {
     try {
       if (!socket.userId || !group_id) return;
-      // Note: GroupMembers and User are already imported at the top of the file
-      const membership = await GroupMembers.findOne({ group_id, user_id: socket.userId }).lean();
+      // Note: GroupMembers, Group, and User are already imported at the top of the file
+      
+      // Get the group by UUID to find its MongoDB _id
+      const group = await Group.findOne({ id: group_id }).lean();
+      if (!group) return;
+      
+      // Query membership using correct field names
+      const membership = await GroupMembers.findOne({ groupId: group._id, userId: socket.userId }).lean();
       if (!membership) return;
 
       if (!global.typingUsers[`group:${group_id}`]) global.typingUsers[`group:${group_id}`] = {};
