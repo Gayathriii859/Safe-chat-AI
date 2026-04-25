@@ -149,7 +149,7 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({
           <div className="text-white min-w-0 flex-1">
             <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
               <h2 className="text-base sm:text-lg md:text-xl font-bold truncate max-w-xs" title={peerUsername}>
-                {peerUsername.length > 20 ? peerUsername.substring(0, 17) + '...' : peerUsername}
+                {(peerUsername?.length || 0) > 20 ? (peerUsername?.substring(0, 17) || 'Peer') + '...' : peerUsername || 'Peer'}
               </h2>
               <div className="flex items-center gap-1 flex-shrink-0">
                 {isConnected ? (

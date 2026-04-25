@@ -26,8 +26,8 @@ export const MessageBubble = React.memo(({
   const [showActions, setShowActions] = useState(false);
   const isSender = message.user_id === currentUserId;
   
-  const username = message.profiles?.username || (isSender ? 'You' : `User ${message.user_id.substring(0, 8)}`);
-  const timeStr = new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const username = message.profiles?.username || (isSender ? 'You' : `User ${message.user_id?.substring(0, 8) || 'Unknown'}`);
+  const timeStr = message.created_at ? new Date(message.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   
   // Get toxicity badge color
   const getToxicityColor = () => {

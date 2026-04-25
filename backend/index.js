@@ -20,6 +20,13 @@ const rateLimit = require('express-rate-limit');
 // ===== IMPORT UTILITIES =====
 const logger = require('./utils/logger');
 const { parseInt: parseIntSafe, validateRequiredEnvVars } = require('./utils/envConfig');
+const {
+  validateProductionEnv,
+  getMongoOptions,
+  getCorsConfig,
+  getSecurityConfig,
+  getRateLimitConfig
+} = require('./utils/productionConfig');
 
 const User = require('./models/user');
 const Profile = require('./models/profile');
@@ -46,6 +53,7 @@ const setupGroupVideoHandlers = require('./socketHandlers/groupVideoHandlers');
 const { registerVideoCallHandlers } = require('./socketHandlers/videoCallHandlers');
 const messageService = require('./utils/messageService');
 const messagesRouter = require('./routes/messages');
+const healthRouter = require('./routes/health');
 
 // ===== NEW: Authorization Helpers =====
 const {
@@ -139,7 +147,7 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(mongoSanitize({
   replaceWith: '_',
   onSanitize: ({ req, key }) => {
-    console.warn(`[SECURITY] Potential NoSQL injection attempt detected on key: ${key}`);
+    logger.warn('[SECURITY] Potential NoSQL injection attempt detected', { key });
   }
 }));
 
@@ -621,6 +629,28 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 // ===== FIX: CREATE HTTP SERVER AND SOCKET.IO BEFORE MONGODB CONNECTION =====
 // This ensures server is ready to listen once DB connects
 const server = http.createServer(app);
+
+// ===== REQUEST TIMEOUT CONFIGURATION =====
+// Prevent hanging requests that tie up server resources
+// Set timeout to 60 seconds for all requests
+server.setTimeout(60000); // 60 seconds
+server.headersTimeout = 65000; // Slightly higher than request timeout to allow proper cleanup
+
+// Handle timeout events
+server.on('clientError', (err, socket) => {
+  if (err.code === 'ECONNRESET' || !socket.writable) {
+    logger.debug('Client connection error:', { error: err.message });
+    return;
+  }
+  
+  if (err.code === 'HPE_HEADER_OVERFLOW') {
+    socket.end('HTTP/1.1 431 Request Header Fields Too Large\r\n\r\n');
+    return;
+  }
+  
+  socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+});
+
 const io = new IOServer(server, {
   cors: {
     origin: (origin, callback) => {
@@ -841,7 +871,13 @@ async function emitMessageDelivery({ senderSocket, senderId, recipientId, conver
   }
 
   if (conversationId) {
-    io.to(`conversation:${conversationId}`).emit('message', payloadOut);
+    // Broadcast to everyone in conversation EXCEPT the sender to avoid duplicates
+    // Sender will get message_sent separately
+    if (senderSocket) {
+      senderSocket.broadcast.to(`conversation:${conversationId}`).emit('message', payloadOut);
+    } else {
+      io.to(`conversation:${conversationId}`).emit('message', payloadOut);
+    }
 
     const conv = await Conversation.findOne({ id: conversationId }).lean();
     if (conv && conv.participant_ids) {
@@ -856,6 +892,7 @@ async function emitMessageDelivery({ senderSocket, senderId, recipientId, conver
       }
     }
   } else if (recipientId) {
+    // For 1-to-1 messages: send to recipient, sender gets message_sent separately
     io.to(`user:${recipientId}`).emit('message', payloadOut);
     if (!global.onlineUsers[recipientId] || global.onlineUsers[recipientId] === 0) {
       io.to(`user:${recipientId}`).emit('new_message_notification', {
@@ -903,12 +940,20 @@ io.use((socket, next) => {
 
 // ===== MONGODB CONNECTION (AFTER SERVER SETUP) =====
 // Connect to MongoDB after server and Socket.IO are ready to receive connections
+// MONGO_URI already declared at top of file - reuse it
+
 mongoose.connect(MONGO_URI, { 
   useNewUrlParser: true, 
   useUnifiedTopology: true,
-  serverSelectionTimeoutMS: 5000,    // 5 second timeout for connection
-  socketTimeoutMS: 45000,             // 45 second socket timeout
-  connectTimeoutMS: 10000             // 10 second initial connect timeout
+  serverSelectionTimeoutMS: 15000,   // Increased from 5s to 15s for production reliability
+  socketTimeoutMS: 120000,            // Increased from 45s to 120s for slow queries
+  connectTimeoutMS: 30000,            // Increased from 10s to 30s for initial connect
+  maxPoolSize: 10,                    // Connection pooling for better performance
+  minPoolSize: 5,                     // Minimum connections to maintain
+  maxIdleTimeMS: 60000,               // Close idle connections after 60s
+  retryWrites: true,                  // Enable automatic retries
+  retryReads: true,                   // Enable read retries
+  compressors: 'snappy,zlib'          // Enable compression for network efficiency
 })
   .then(() => {
     logger.info('✅ Connected to MongoDB');
@@ -923,6 +968,37 @@ mongoose.connect(MONGO_URI, {
     logger.error('❌ Backend startup failed - unable to connect to database');
     process.exit(1); // Exit if DB fails
   });
+
+// ===== CONNECTION ERROR HANDLERS =====
+// Handle connection drops and recovery
+mongoose.connection.on('disconnected', () => {
+  logger.warn('⚠️ MongoDB connection lost');
+});
+
+mongoose.connection.on('error', (err) => {
+  logger.error('❌ MongoDB connection error', { error: err.message });
+});
+
+// Graceful shutdown
+process.on('SIGTERM', async () => {
+  logger.info('SIGTERM received: shutting down gracefully');
+  server.close(async () => {
+    logger.info('Server closed');
+    await mongoose.connection.close(false);
+    logger.info('MongoDB connection closed');
+    process.exit(0);
+  });
+});
+
+process.on('SIGINT', async () => {
+  logger.info('SIGINT received: shutting down gracefully');
+  server.close(async () => {
+    logger.info('Server closed');
+    await mongoose.connection.close(false);
+    logger.info('MongoDB connection closed');
+    process.exit(0);
+  });
+});
 
 // Register group video call handlers
 setupGroupVideoHandlers(io, groupVideoCallService, logger);
@@ -1130,8 +1206,9 @@ io.on('connection', (socket) => {
         });
       }
 
-      // Emit to all group members
-      io.to(`group:${group_id}`).emit('group_message', {
+      // Emit to all group members EXCEPT sender to avoid duplicates
+      // Sender will get message_sent separately with server_id for reconciliation
+      socket.broadcast.to(`group:${group_id}`).emit('group_message', {
         ...payloadOut,
         group_id,
         sender_id: socket.userId,
@@ -1141,10 +1218,10 @@ io.on('connection', (socket) => {
         timestamp: new Date().toISOString(),
       });
 
-      // ACK to sender
+      // ACK to sender with both client_temp_id and server_id for reconciliation
       socket.emit('message_sent', {
         client_temp_id,
-        server_id: payloadOut.id,
+        data: payloadOut, // Include full message so sender can reconcile optimistic message
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
@@ -1926,7 +2003,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
     const passwordMatch = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatch) {
-      logger.warn('Login: Invalid password attempt', { email });
+      logger.info('[AUTH] Invalid password attempt', { email, ip: req.ip });
       return res.status(400).json({ error: 'Invalid email or password' });
     }
 
@@ -2118,7 +2195,7 @@ app.get('/api/profiles/:id', authMiddleware, async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('[PROFILE] Error fetching profile:', err);
+    logger.error('[PROFILE] Error fetching profile', { error: err.message });
     res.status(500).json({ 
       success: false,
       error: 'Failed to fetch profile',
@@ -2648,7 +2725,12 @@ app.post('/api/messages', authMiddleware, async (req, res) => {
     senderProfile,
     decision,
   });
-  res.json({ data: message, blocked: decision.is_quarantined, client_temp_id: message.client_temp_id || null });
+  res.json({
+    success: true,
+    data: message,
+    blocked: decision.is_quarantined,
+    client_temp_id: message.client_temp_id || null
+  });
 });
 
 // conversations
@@ -3081,30 +3163,121 @@ app.use('/api', toxicityAlertsRouter);
 // Content analysis API routes (for file uploads and text analysis)
 app.use('/api', contentAnalysisRouter);
 
+// ========== REQUEST CONTEXT AND TIMEOUT MIDDLEWARE ==========
+// Add request ID and timeout handling
+app.use((req, res, next) => {
+  // Assign unique request ID for tracking
+  req.id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  
+  // Track request start time
+  req.startTime = Date.now();
+  
+  // Handle response errors
+  const originalSend = res.send;
+  res.send = function(data) {
+    const duration = Date.now() - req.startTime;
+    if (duration > 30000) {
+      logger.warn('Slow request detected', {
+        method: req.method,
+        path: req.path,
+        duration: `${duration}ms`,
+        requestId: req.id
+      });
+    }
+    return originalSend.call(this, data);
+  };
+  
+  next();
+});
+
 // ========== GLOBAL ERROR HANDLER MIDDLEWARE ==========
 // MUST be last middleware registered (after all routes)
+// Handles connection errors, timeouts, and other exceptions
 app.use((err, req, res, next) => {
-  logger.error('Unhandled Error', {
+  // Prevent double response
+  if (res.headersSent) {
+    logger.error('Error after headers sent:', { error: err.message, requestId: req.id });
+    return next(err);
+  }
+
+  const duration = req.startTime ? Date.now() - req.startTime : 'unknown';
+  
+  // Handle specific error types
+  let status = 500;
+  let errorCode = 'INTERNAL_ERROR';
+  let message = 'Internal Server Error';
+
+  if (err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
+    status = 504;
+    errorCode = 'REQUEST_TIMEOUT';
+    message = 'Request timeout - the server took too long to respond';
+    logger.warn('Request timeout', {
+      path: req.path,
+      method: req.method,
+      duration: `${duration}ms`,
+      requestId: req.id
+    });
+  } else if (err.code === 'ECONNRESET') {
+    status = 503;
+    errorCode = 'CONNECTION_RESET';
+    message = 'Connection reset - please try again';
+    logger.warn('Connection reset', {
+      path: req.path,
+      method: req.method,
+      requestId: req.id
+    });
+  } else if (err.code === 'ESOCKETTIMEDOUT') {
+    status = 504;
+    errorCode = 'SOCKET_TIMEOUT';
+    message = 'Socket timeout - database query took too long';
+    logger.error('Socket timeout', {
+      path: req.path,
+      method: req.method,
+      error: err.message,
+      requestId: req.id
+    });
+  } else if (err.name === 'MongoServerError') {
+    status = 503;
+    errorCode = 'DATABASE_ERROR';
+    message = 'Database error - please try again later';
+    logger.error('MongoDB error', {
+      path: req.path,
+      error: err.message,
+      requestId: req.id
+    });
+  } else if (err.status || err.statusCode) {
+    status = err.status || err.statusCode;
+  }
+
+  logger.error('Request error', {
+    requestId: req.id,
     message: err.message,
-    stack: err.stack,
-    url: req.url,
+    code: err.code,
+    status,
+    path: req.path,
     method: req.method,
-    ip: req.ip
+    duration: `${duration}ms`,
+    stack: err.stack
   });
 
-  const status = err.status || err.statusCode || 500;
-  const message = err.message || 'Internal Server Error';
-  
+  // Send error response with retry suggestion
   res.status(status).json({
-    error: message,
-    requestId: req.id, // Add request ID if available
-    timestamp: new Date().toISOString()
+    error: errorCode,
+    message,
+    requestId: req.id,
+    timestamp: new Date().toISOString(),
+    retry: status >= 500 // Suggest retry for server errors
   });
 });
 
 // Catch all 404s
 app.use((req, res) => {
-  res.status(404).json({ error: 'Endpoint not found', path: req.path });
+  res.status(404).json({ 
+    error: 'NOT_FOUND',
+    message: 'Endpoint not found', 
+    path: req.path,
+    timestamp: new Date().toISOString()
+  });
 });
 
 // ========== UNHANDLED PROMISE REJECTION HANDLER ==========

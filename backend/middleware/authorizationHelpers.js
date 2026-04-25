@@ -66,9 +66,14 @@ const verifyGroupAccess = (paramName = 'id') => {
         return res.status(400).json({ error: 'Group ID required' });
       }
       
+      const group = await Group.findOne({ id: groupId });
+      if (!group) {
+        return res.status(404).json({ error: 'Group not found' });
+      }
+      
       const membership = await GroupMembers.findOne({
-        group_id: groupId,
-        user_id: userId
+        groupId: group._id,
+        userId: userId
       }).lean();
       
       if (!membership) {
@@ -93,7 +98,7 @@ const verifyGroupAccess = (paramName = 'id') => {
 };
 
 /**
- * Verify user is group admin
+ * Verify user is group admin or owner
  * @param {string} paramName - Name of the URL param containing group ID
  */
 const verifyGroupAdmin = (paramName = 'id') => {
@@ -102,21 +107,30 @@ const verifyGroupAdmin = (paramName = 'id') => {
       const groupId = req.params[paramName];
       const userId = req.user.id;
       
+      const group = await Group.findOne({ id: groupId });
+      if (!group) {
+        return res.status(404).json({ error: 'Group not found' });
+      }
+      
       const membership = await GroupMembers.findOne({
-        group_id: groupId,
-        user_id: userId
+        groupId: group._id,
+        userId: userId
       }).lean();
       
-      if (!membership || membership.role !== 'admin') {
+      if (!membership || (membership.role !== 'ADMIN' && membership.role !== 'OWNER')) {
         // ✅ Audit: Unauthorized admin action
         auditLogger.logAuthorizationFailure(userId, `group:${groupId}`, 'ADMIN', {
           reason: 'Insufficient permissions',
           role: membership?.role || 'none'
         });
-        return res.status(403).json({ error: 'Only group admins can perform this action' });
+        return res.status(403).json({ error: 'Only group admins or owners can perform this action' });
       }
       
       req.groupMembership = membership;
+      req.memberData = {
+        userId: userId,
+        role: membership.role
+      };
       next();
     } catch (err) {
       auditLogger.log('PERMISSION_DENIED', req.user?.id, {

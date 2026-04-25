@@ -120,6 +120,8 @@ router.post('/send', authenticate, async (req, res) => {
  * Get messages for conversation or group with pagination
  */
 router.get('/', authenticate, async (req, res) => {
+  const startTime = Date.now();
+  
   try {
     const { conversationId, groupId, limit = 50, skip = 0 } = req.query;
 
@@ -131,12 +133,26 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     const chatId = conversationId || groupId;
-    // Use the new efficient method that batches user lookups
-    const enrichedMessages = await messageService.getMessagesWithUserInfo(
-      chatId, 
-      parseInt(limit), 
-      parseInt(skip)
+    
+    // Create timeout controller - 25 second limit
+    const timeoutPromise = new Promise((_, reject) => 
+      setTimeout(() => reject(new Error('QUERY_TIMEOUT')), 25000)
     );
+    
+    // Race the query against timeout
+    const enrichedMessages = await Promise.race([
+      messageService.getMessagesWithUserInfo(
+        chatId, 
+        parseInt(limit), 
+        parseInt(skip)
+      ),
+      timeoutPromise
+    ]);
+
+    const duration = Date.now() - startTime;
+    if (duration > 10000) {
+      console.warn(`[Messages] Slow query: GET / took ${duration}ms for ${chatId}`);
+    }
 
     res.json({
       success: true,
@@ -144,10 +160,30 @@ router.get('/', authenticate, async (req, res) => {
       total: enrichedMessages.length
     });
   } catch (error) {
-    console.error('Error fetching messages:', error);
+    const duration = Date.now() - startTime;
+    
+    if (error.message === 'QUERY_TIMEOUT' || duration > 25000) {
+      console.error(`[Messages] Query timeout after ${duration}ms:`, error.message);
+      return res.status(504).json({
+        success: false,
+        error: 'Request timeout - please try again',
+        code: 'REQUEST_TIMEOUT'
+      });
+    }
+    
+    if (error.code === 'ECONNREFUSED' || error.code === 'ECONNRESET') {
+      return res.status(503).json({
+        success: false,
+        error: 'Database connection failed',
+        code: 'DATABASE_UNAVAILABLE'
+      });
+    }
+    
+    console.error('Error fetching messages:', error.message);
     res.status(500).json({
       success: false,
-      error: error.message
+      error: error.message || 'Failed to fetch messages',
+      code: 'INTERNAL_ERROR'
     });
   }
 });

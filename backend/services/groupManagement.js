@@ -511,31 +511,66 @@ class GroupManagementService {
    */
   async getUserGroups(userId) {
     try {
-      const memberships = await GroupMembers.find({ userId: userId })
-        .populate('groupId')
-        .sort({ joinedAt: -1 });
+      if (!userId) {
+        throw new Error('USER_ID_REQUIRED');
+      }
 
-      // Count members for each group
-      const memberCounts = await GroupMembers.aggregate([
-        { $group: { _id: '$groupId', count: { $sum: 1 } } }
-      ]);
-      
-      const countMap = Object.fromEntries(
-        memberCounts.map(m => [m._id.toString(), m.count])
+      // Step 1: Find all group memberships for this user (simple and reliable)
+      const memberships = await GroupMembers.find({ userId: userId })
+        .sort({ joinedAt: -1 })
+        .limit(100)
+        .lean();
+
+      if (memberships.length === 0) {
+        return []; // User has no groups
+      }
+
+      // Step 2: Get group data for all these groups
+      const groupIds = memberships.map(m => m.groupId);
+      const groups = await Group.find({ _id: { $in: groupIds } }).lean();
+      const groupMap = Object.fromEntries(
+        groups.map(g => [g._id.toString(), g])
       );
 
-      return memberships.map(m => ({
-        id: m.groupId.id,
-        name: m.groupId.name,
-        description: m.groupId.description,
-        ownerId: m.groupId.owner_id?.toString(),
-        owner_id: m.groupId.owner_id?.toString(),
-        member_count: countMap[m.groupId._id.toString()] || 0,
-        created_at: m.groupId.created_at,
-        role: m.role,
-        joinedAt: m.joinedAt
-      }));
+      // Step 3: Get member counts for each group
+      const memberCountResults = await GroupMembers.aggregate([
+        { $match: { groupId: { $in: groupIds } } },
+        { $group: { _id: '$groupId', count: { $sum: 1 } } }
+      ]);
+
+      const memberCountMap = Object.fromEntries(
+        memberCountResults.map(m => [m._id.toString(), m.count])
+      );
+
+      // Step 4: Combine all data
+      return memberships
+        .map(membership => {
+          const group = groupMap[membership.groupId.toString()];
+          if (!group) {
+            return null; // Skip if group not found
+          }
+          return {
+            id: group.id,
+            name: group.name,
+            description: group.description,
+            ownerId: group.ownerId,
+            owner_id: group.ownerId,
+            member_count: memberCountMap[group._id.toString()] || 0,
+            created_at: group.created_at,
+            role: membership.role,
+            joinedAt: membership.joinedAt
+          };
+        })
+        .filter(g => g !== null); // Remove null entries
     } catch (error) {
+      console.error('[GroupManagement] Error in getUserGroups:', {
+        message: error.message,
+        userId,
+        stack: error.stack
+      });
+      if (error.name === 'MongoError' && error.code === 50) {
+        throw new Error('Query timeout - too many groups or slow database');
+      }
       throw error;
     }
   }

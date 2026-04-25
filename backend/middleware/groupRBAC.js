@@ -1,6 +1,7 @@
 const Group = require('../models/group');
 const { GroupMembers, ROLES } = require('../models/groupMembers');
 const logger = require('../utils/logger');
+const { v4: uuidv4 } = require('uuid');
 
 /**
  * =====================================================================
@@ -65,7 +66,46 @@ const verifyGroupMembership = async (req, res, next) => {
       userId: userId
     });
 
+    // FALLBACK: If member not found but user is the group owner, auto-create membership
+    // This handles legacy groups created before auto-membership system
+    if (!membership && group.ownerId === userId) {
+      logger.info('[GroupRBAC] Auto-creating missing owner membership', {
+        userId,
+        groupId,
+        groupOId: group._id
+      });
+      
+      try {
+        membership = await GroupMembers.create({
+          id: uuidv4(),
+          groupId: group._id,
+          userId: userId,
+          role: ROLES.OWNER
+        });
+      } catch (createError) {
+        // If creation fails (e.g., duplicate index error), try to fetch again
+        membership = await GroupMembers.findOne({
+          groupId: group._id,
+          userId: userId
+        });
+        
+        if (!membership) {
+          logger.error('[GroupRBAC] Failed to create or retrieve owner membership', {
+            error: createError.message,
+            userId,
+            groupId
+          });
+        }
+      }
+    }
+
     if (!membership) {
+      logger.warn('[GroupRBAC] User not found in group membership', {
+        userId,
+        groupId,
+        groupOId: group._id,
+        isOwner: group.ownerId === userId
+      });
       return res.status(403).json({
         success: false,
         error: 'NOT_GROUP_MEMBER',

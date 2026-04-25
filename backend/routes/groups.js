@@ -258,6 +258,8 @@ router.get('/search', async (req, res) => {
  * Response: { success: true, data: { groups: [...] } }
  */
 router.get('/user/my-groups', async (req, res) => {
+  const startTime = Date.now();
+  
   try {
     const userId = req.user?.id;
 
@@ -267,13 +269,56 @@ router.get('/user/my-groups', async (req, res) => {
       );
     }
 
-    const result = await groupManagementService.getUserGroups(userId);
+    // Create abort signal with 25 second timeout
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
-    return res.status(200).json(
-      formatSuccessResponse(result, 'User groups retrieved successfully')
-    );
+    try {
+      const result = await groupManagementService.getUserGroups(userId);
+      clearTimeout(timeoutId);
+
+      const duration = Date.now() - startTime;
+      if (duration > 10000) {
+        console.warn(`[Groups] Slow query: GET /my-groups took ${duration}ms`);
+      }
+
+      return res.status(200).json(
+        formatSuccessResponse(result, 'User groups retrieved successfully')
+      );
+    } catch (err) {
+      clearTimeout(timeoutId);
+      throw err;
+    }
   } catch (error) {
-    console.error('[Groups] Error in GET /my-groups:', error);
+    const duration = Date.now() - startTime;
+    
+    if (error.name === 'AbortError' || duration > 25000) {
+      console.error('[Groups] Timeout in GET /my-groups after', duration, 'ms');
+      return res.status(504).json(
+        formatErrorResponse('REQUEST_TIMEOUT', 'Request took too long. Please try again.')
+      );
+    }
+    
+    console.error('[Groups] Error in GET /my-groups:', error.message);
+    console.error('[Groups] Error stack:', error.stack);
+    
+    if (error.code === 'ECONNREFUSED') {
+      return res.status(503).json(
+        formatErrorResponse('DATABASE_UNAVAILABLE', 'Database connection failed. Please try again.')
+      );
+    }
+    
+    // Check for aggregation pipeline errors
+    if (error.message?.includes('exec') || error.message?.includes('aggregate') || error.name === 'MongooseError') {
+      console.error('[Groups] Aggregation error:', {
+        message: error.message,
+        name: error.name,
+        code: error.code
+      });
+      return res.status(500).json(
+        formatErrorResponse('QUERY_ERROR', 'Failed to retrieve your groups. Please try again.')
+      );
+    }
     
     return res.status(500).json(
       formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve your groups')
@@ -328,7 +373,8 @@ router.get('/', async (req, res) => {
 router.post('/:groupId/add-member', 
   groupMemberLimiter,
   validate(addGroupMemberSchema),
-  verifyGroupAdmin('groupId'),
+  verifyGroupMembership,
+  requireAdminOrOwner,
   async (req, res) => {
     try {
       const { userId } = req.body;
@@ -410,7 +456,8 @@ router.post('/:groupId/add-member',
 router.delete('/:groupId/remove-member',
   groupMemberLimiter,
   validate(removeGroupMemberSchema),
-  verifyGroupAdmin('groupId'),
+  verifyGroupMembership,
+  requireAdminOrOwner,
   async (req, res) => {
     try {
       const { userId } = req.body;
@@ -869,10 +916,23 @@ router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
       )
     );
   } catch (error) {
-    console.error('[Groups] Error in GET /messages:', error);
+    console.error('[Groups] Error in GET /messages:', error.message);
+    console.error('[Groups] Error details:', error.stack);
     
-    return res.status(404).json(
-      formatErrorResponse('GROUP_NOT_FOUND', 'Failed to retrieve group messages')
+    if (error.message.includes('NOT_GROUP_MEMBER')) {
+      return res.status(403).json(
+        formatErrorResponse('NOT_GROUP_MEMBER', 'You are not a member of this group')
+      );
+    }
+    
+    if (error.message.includes('GROUP_NOT_FOUND')) {
+      return res.status(404).json(
+        formatErrorResponse('GROUP_NOT_FOUND', 'Group not found')
+      );
+    }
+    
+    return res.status(500).json(
+      formatErrorResponse('INTERNAL_ERROR', 'Failed to retrieve group messages')
     );
   }
 });
@@ -921,7 +981,8 @@ router.get('/:groupId', verifyGroupMembership, async (req, res) => {
 router.put('/:groupId',
   groupUpdateLimiter,
   validate(updateGroupSchema),
-  verifyGroupAdmin('groupId'),
+  verifyGroupMembership,
+  requireAdminOrOwner,
   async (req, res) => {
     try {
       const { name, description } = req.body;

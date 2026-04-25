@@ -89,9 +89,27 @@ class MLModerator {
         };
       }
 
+      // If status is not 200, fallback to lexicon
+      logger.warn(`[Moderation] Server returned status ${response.status}, using fallback analysis`);
       return this._analyzeWithLexicon(text);
     } catch (error) {
-      throw error;
+      // Handle timeout and connection errors gracefully
+      if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+        logger.warn(`[Moderation] Local server unavailable: The operation was aborted due to timeout`, {
+          timeout: this.timeout,
+          url: this.inferenceUrl
+        });
+        logger.info('[Moderation] Using rule-based fallback analysis');
+      } else if (error.code === 'ECONNREFUSED') {
+        logger.warn(`[Moderation] Local server unavailable: Connection refused`, {
+          url: this.inferenceUrl
+        });
+        logger.info('[Moderation] Using rule-based fallback analysis');
+      } else {
+        logger.error('[Moderation] Unexpected error during server analysis:', error.message);
+      }
+      // Always fallback to lexicon analysis on error
+      return this._analyzeWithLexicon(text);
     }
   }
 

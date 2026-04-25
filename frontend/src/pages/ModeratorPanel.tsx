@@ -259,7 +259,7 @@ const ModeratorPanel = () => {
                           <span>•</span>
                           <span>Score: {(message.abuse_score * 100).toFixed(0)}%</span>
                           <span>•</span>
-                          <span>{new Date(message.created_at).toLocaleString()}</span>
+                          <span>{message.created_at ? new Date(message.created_at).toLocaleString() : 'N/A'}</span>
                         </div>
                       </div>
                     ))

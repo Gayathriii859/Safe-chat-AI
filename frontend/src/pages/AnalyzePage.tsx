@@ -338,7 +338,7 @@ const AnalyzePage = () => {
                   >
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
-                        <p className="font-medium text-slate-900 line-clamp-2">{item.text.substring(0, 100)}...</p>
+                        <p className="font-medium text-slate-900 line-clamp-2">{(item.text || 'No content').substring(0, 100)}...</p>
                         <div className="flex items-center gap-3 mt-2 text-sm">
                           <span className="text-slate-500">{new Date(item.timestamp).toLocaleString()}</span>
                           <Badge className={getToxicityColor(item.predictions.toxicity_score)}>

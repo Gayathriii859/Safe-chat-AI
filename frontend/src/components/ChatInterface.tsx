@@ -309,7 +309,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             for (const m of msgs) {
               if (!merged.some((x) => x.id === m.id)) merged.push(m);
             }
-            merged.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+            merged.sort((a, b) => (new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()));
             return merged;
           });
 
@@ -375,7 +375,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           for (const m of msgs) {
             if (!merged.some((x) => x.id === m.id)) merged.push(m);
           }
-          merged.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+          merged.sort((a, b) => (new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()));
           return merged;
         });
 
@@ -1315,14 +1315,30 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           }
           
           setMessages((cur) => {
-            if (cur.some((m) => m.id === msg.id)) return cur;
+            if (!msg) return cur;
+
+            // Avoid duplicates by checking for existing message by real id
+            if (msg.id && cur.some((m) => m.id === msg.id)) return cur;
+
+            // Try to replace optimistic message by client_temp_id
+            if (msg.client_temp_id) {
+              const idx = cur.findIndex((m) => m.client_temp_id === msg.client_temp_id || m.id === msg.client_temp_id);
+              if (idx !== -1) {
+                const oldId = cur[idx].id;
+                const next = [...cur];
+                next[idx] = { ...msg, delivery: 'delivered' };
+                window.storage.saveMessage(next[idx]).catch(() => {});
+                if (oldId && oldId !== msg.id) {
+                  window.storage.removeMessage(oldId).catch(() => {});
+                }
+                return next;
+              }
+            }
+
+            // Append as new message
+            window.storage.saveMessage(msg).catch(() => {});
             return [...cur, msg];
           });
-          try {
-            window.storage.saveMessage(msg).catch(() => {});
-          } catch (e) {
-            // Non-critical
-          }
         });
 
         // Group typing indicators
@@ -1674,9 +1690,15 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                 description: json.data?.quarantine_reason || 'This message was not delivered because it triggered severe safety checks.',
                 variant: 'destructive',
               });
-            } else {
-              // Refresh messages with proper isGroup flag
-              await fetchMessages(undefined, !!groupId);
+            } else if (json?.data) {
+              // Message sent successfully - update optimistic message with server data
+              const serverMessage = json.data;
+              setMessages((cur) => cur.map((m) => (
+                m.client_temp_id === clientTempId || m.id === clientTempId
+                  ? { ...serverMessage, delivery: 'delivered' }
+                  : m
+              )));
+              await window.storage.saveMessage({ ...serverMessage, delivery: 'delivered' });
             }
           }
         }
@@ -2466,7 +2488,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                         const name =
                           (c.participants?.[0]?.username) ||
                           (last?.profiles?.username) ||
-                          (others[0] ? `User ${others[0].substring(0, 8)}` : 'Unknown');
+                          (others[0] ? `User ${others[0]?.substring(0, 8) || 'Unknown'}` : 'Unknown');
                         const preview = last?.content ?? 'No messages yet';
                         const time = last?.created_at ? new Date(last.created_at).toLocaleTimeString() : '';
                         const isActive = selectedConversationId === conv.id;
@@ -3014,11 +3036,11 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                 if (typingInConv && typingInConv.size > 0) {
                   const names = Array.from(typingInConv).map(id => {
                     if (currentGroupId && currentGroupId !== "undefined") {
-                      return `User ${id.substring(0, 8)}`;
+                      return `User ${id?.substring(0, 8) || 'Unknown'}`;
                     } else {
                       const conv = conversations.find(c => c.conversation.id === convId);
                       const participant = conv?.participants?.find(p => p.user_id === id);
-                      return participant?.username || `User ${id.substring(0, 8)}`;
+                      return participant?.username || `User ${id?.substring(0, 8) || 'Unknown'}`;
                     }
                   }).join(', ');
                   

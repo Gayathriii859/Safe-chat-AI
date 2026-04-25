@@ -319,7 +319,7 @@ const Dashboard = () => {
                           <p className="text-xs sm:text-sm mb-2 break-words">{message.content}</p>
                           <div className="flex items-center gap-2 sm:gap-4 text-xs text-muted-foreground flex-wrap">
                             <span>Toxicity: {Math.round(message.abuse_score * 100)}%</span>
-                            <span>{new Date(message.created_at).toLocaleString()}</span>
+                            <span>{message.created_at ? new Date(message.created_at).toLocaleString() : 'N/A'}</span>
                           </div>
                         </div>
                         <div className="flex-shrink-0">
