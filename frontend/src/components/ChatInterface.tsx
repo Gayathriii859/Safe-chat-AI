@@ -2292,8 +2292,13 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                                             {result.name?.[0]?.toUpperCase() || '?'}
                                           </div>
                                           <div className="flex-1 min-w-0">
-                                            <div className="text-sm font-semibold text-foreground truncate">
+                                            <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground truncate">
                                               {result.name}
+                                              {onlineUsers[result.id] ? (
+                                                <span className="w-2 h-2 rounded-full bg-green-500 flex-shrink-0" title="Online" />
+                                              ) : (
+                                                <span className="w-2 h-2 rounded-full bg-gray-300 dark:bg-gray-600 flex-shrink-0" title="Offline" />
+                                              )}
                                             </div>
                                             <div className="text-xs text-muted-foreground truncate">
                                               {result.email}
