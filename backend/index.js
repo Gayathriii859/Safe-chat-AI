@@ -781,10 +781,15 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
 
   // ===== DUPLICATE MESSAGE PREVENTION =====
   // Check for duplicate messages sent by same user within 5 seconds
+  const groupId = payload.group_id || null;
   if (payload.content) {
+    // Check for duplicates in both conversations and groups
     const recentMessage = await Message.findOne({
       user_id: senderId,
-      conversation_id: conversationId,
+      $or: [
+        { conversation_id: conversationId },
+        { group_id: groupId }
+      ],
       content: payload.content,
       created_at: {
         $gte: new Date(Date.now() - 5000).toISOString() // Last 5 seconds
@@ -821,6 +826,7 @@ async function persistModeratedMessage({ senderId, payload, conversationId, reci
     user_id: senderId,
     recipient_id: recipientId || null,
     conversation_id: conversationId || null,
+    group_id: groupId || null,
     created_at: new Date().toISOString(),
     is_abusive: analysis.is_abusive,
     abuse_score: analysis.abuse_score,
@@ -1231,24 +1237,39 @@ io.on('connection', (socket) => {
         });
       }
 
-      // Emit to all group members EXCEPT sender to avoid duplicates
-      // Sender will get message_sent separately with server_id for reconciliation
+      // Check if message was quarantined
+      if (decision.is_quarantined) {
+        socket.emit('message_blocked', {
+          success: false,
+          data: payloadOut,
+          client_temp_id,
+          reason: payloadOut.quarantine_reason || 'Message held for moderator review.',
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      // Broadcast group_message to all OTHER members in the room (excluding sender).
+      // The sender gets their own message via the message_sent ACK below, which is used
+      // to reconcile the optimistic message — emitting to the sender here too would
+      // cause duplicate entries in the UI.
       socket.broadcast.to(`group:${group_id}`).emit('group_message', {
         ...payloadOut,
         group_id,
         sender_id: socket.userId,
         sender_profile: senderProfile,
-        moderation_decision: decision,
         client_temp_id,
         timestamp: new Date().toISOString(),
       });
 
-      // ACK to sender with both client_temp_id and server_id for reconciliation
+      // ACK to sender with client_temp_id and full server message for reconciliation
       socket.emit('message_sent', {
         client_temp_id,
-        data: payloadOut, // Include full message so sender can reconcile optimistic message
+        data: { ...payloadOut, group_id, sender_id: socket.userId }, // Include group_id for sender's UI
         timestamp: new Date().toISOString(),
       });
+
+      logger.info('group_message_sent', { groupId: group_id, userId: socket.userId, messageId: payloadOut.id });
     } catch (err) {
       logger.error('send_group_message error', { error: err.message, userId: socket.userId });
       socket.emit('error', { 
@@ -1260,48 +1281,33 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Join group room
+  // Join group room — only allows users who are already group members
   socket.on('join_group', async (groupId) => {
     try {
       if (!socket.userId) return;
       
-      // Note: GroupMembers and Group are already imported at the top of the file
-      // First, find the group by its UUID id to get the MongoDB _id
+      // Find the group by its UUID id to get the MongoDB _id
       const group = await Group.findOne({ id: groupId }).lean();
       if (!group) {
         logger.warn('join_group: Group not found', { groupId, userId: socket.userId });
         return;
       }
 
-      // Query membership using groupId (MongoDB ObjectId) and userId
-      let membership = await GroupMembers.findOne({ 
+      // Verify actual membership — do NOT auto-add users here
+      // Membership must be established via the REST API (POST /api/groups/:id/add-member)
+      const membership = await GroupMembers.findOne({ 
         groupId: group._id, 
         userId: socket.userId 
       }).lean();
       
-      // If user is not a member, attempt to auto-add them as a regular member
-      // This handles cases where group access is public or user should auto-join
       if (!membership) {
-        try {
-          // Auto-add user as member to the group (for public groups or auto-join scenarios)
-          const memberId = uuidv4();
-          await GroupMembers.create({
-            id: memberId,
-            groupId: group._id,  // Use MongoDB ObjectId, not UUID
-            userId: socket.userId,
-            role: 'MEMBER'  // Use enum constant
-          });
-          
-          membership = { groupId: group._id, userId: socket.userId, role: 'MEMBER' };
-          logger.info('auto_added_user_to_group', { groupId, groupMongoId: group._id, userId: socket.userId });
-        } catch (addError) {
-          // If auto-add fails, user is definitely not a member
-          logger.warn('join_group: Failed to auto-add user', { groupId, userId: socket.userId, error: addError.message });
-          return;
-        }
+        logger.warn('join_group: User is not a member, refusing room join', { groupId, userId: socket.userId });
+        socket.emit('error', { error: 'not_group_member', groupId });
+        return;
       }
       
       socket.join(`group:${groupId}`);
+      logger.info('join_group: User joined group room', { groupId, userId: socket.userId });
       
       // Notify group that user joined
       io.to(`group:${groupId}`).emit('user_joined_group', {

@@ -900,23 +900,27 @@ router.get('/:groupId/messages', verifyGroupMembership, async (req, res) => {
 
     // Fetch user info in a single batch query (efficient!)
     const User = require('../models/user');
+    // message.user_id stores the custom UUID `id` field, NOT MongoDB's _id
     const userIds = [...new Set(messages.map(m => m.user_id).filter(Boolean))];
     let usersById = {};
     
     if (userIds.length > 0) {
-      const users = await User.find({ _id: { $in: userIds } })
-        .select('_id username avatar')
+      const users = await User.find({ id: { $in: userIds } })
+        .select('id username avatar_url profile_pic')
         .lean();
-      usersById = Object.fromEntries(users.map(u => [String(u._id), u]));
+      // Key by the custom `id` field to match message.user_id
+      usersById = Object.fromEntries(users.map(u => [u.id, u]));
     }
 
     // Add user info to messages
     const messagesWithUserInfo = messages.reverse().map(m => {
-      const user = usersById[String(m.user_id)];
+      const user = usersById[m.user_id];
       return {
         ...m,
-        username: user?.username || 'Unknown User',
-        userAvatar: user?.avatar || null
+        profiles: {
+          username: user?.username || 'Unknown User',
+          avatar_url: user?.avatar_url || user?.profile_pic || null
+        }
       };
     });
 

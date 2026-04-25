@@ -152,6 +152,9 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttempts = useRef<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Refs to always hold latest route params — avoids stale closures in socket handlers
+  const groupIdRef = useRef<string | undefined>(groupId);
+  const conversationIdRef = useRef<string | undefined>(conversationId);
   const MAX_CHARS = 2000;
   const [remainingChars, setRemainingChars] = useState<number>(MAX_CHARS);
 
@@ -989,10 +992,15 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           setConnectionError(null);
           reconnectAttempts.current = 0;
           
-          // Rejoin all conversation rooms
-          const convId = selectedConversationId || conversationId;
-          if (convId && socketRef.current?.connected) {
-            socketRef.current.emit('join_conversation', convId);
+          // Rejoin rooms on reconnect using refs (not closures) to get current IDs
+          const currentConvId = conversationIdRef.current || selectedConversationId;
+          const currentGroupId = groupIdRef.current;
+
+          if (currentGroupId && currentGroupId !== 'undefined' && socketRef.current?.connected) {
+            socketRef.current.emit('join_group', currentGroupId);
+            console.log('✓ Joined group room on connect:', currentGroupId);
+          } else if (currentConvId && currentConvId !== 'undefined' && socketRef.current?.connected) {
+            socketRef.current.emit('join_conversation', currentConvId);
           }
         });
 
@@ -1046,12 +1054,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           
           // Handle specific error types gracefully
           if (errorCode === 'not_group_member') {
-            // Silently handle - attempt to rejoin the group
-            const currentGroupId = groupId;
-            if (currentGroupId && socketRef.current?.connected) {
-              errorHandler.debug('User not group member - attempting to rejoin', { groupId: currentGroupId });
-              socketRef.current.emit('join_group', currentGroupId);
-            }
+            // User is genuinely not a member of this group.
+            // Do NOT attempt to rejoin (would cause an infinite loop since backend now
+            // correctly rejects non-members). Just log and silently ignore.
+            errorHandler.warn('User is not a group member — access denied', { groupId: groupIdRef.current });
             // Don't show error toast for this specific error
             return;
           }
@@ -1190,31 +1196,33 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
           const msg = decryptIncoming(rawMessage);
 
+          console.log('✓ Received message_sent ACK:', msg.id, 'temp:', clientTempId);
+
           setMessages((cur) => {
-            // If message already exists by real id, update it
+            // If message already exists by real id, update it (avoid duplicate)
             if (msg.id && cur.some((m) => m.id === msg.id)) {
-              const idxExist = cur.findIndex((m) => m.id === msg.id);
-              const next = [...cur];
-              next[idxExist] = { ...msg, delivery: 'delivered' };
-              window.storage.saveMessage(next[idxExist]).catch(() => {});
-              return next;
+              console.debug('Message already exists by id:', msg.id);
+              return cur;
             }
 
-            // Try to find optimistic entry by clientTempId
+            // Try to find optimistic entry by clientTempId and replace it
             if (clientTempId) {
               const idx = cur.findIndex((m) => m.client_temp_id === clientTempId || m.id === clientTempId);
               if (idx !== -1) {
+                console.log('✓ Replaced optimistic message:', cur[idx].id, '→', msg.id);
                 const oldId = cur[idx].id;
                 const next = [...cur];
                 next[idx] = { ...msg, delivery: 'delivered' };
                 window.storage.saveMessage(next[idx]).catch(() => {});
-                if (oldId && oldId !== msg.id) window.storage.removeMessage(oldId).catch(() => {});
+                if (oldId && oldId !== msg.id && oldId.startsWith('ct-')) {
+                  window.storage.removeMessage(oldId).catch(() => {});
+                }
                 return next;
               }
             }
 
-            // If no optimistic found, and no duplicate by id, append
-            if (msg.id && cur.some((m) => m.id === msg.id)) return cur;
+            // If no optimistic found and no duplicate by id, append
+            console.log('✓ Appending new message from message_sent:', msg.id);
             window.storage.saveMessage({ ...msg, delivery: 'delivered' }).catch(() => {});
             return [...cur, { ...msg, delivery: 'delivered' }];
           });
@@ -1319,53 +1327,60 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           });
         });
 
-        // Group message received
+        // Group message received — uses groupIdRef to avoid stale closure
         socketRef.current.on('group_message', (raw: any) => {
           if (!raw || !raw.group_id) return;
-          const currentGroupId = groupId;
-          if (!currentGroupId || currentGroupId === "undefined" || currentGroupId !== raw.group_id) return;
+          // Use ref so this handler always reads the CURRENT groupId, not the one
+          // captured when the socket was first initialized (stale closure fix)
+          const currentGroupId = groupIdRef.current;
+          if (!currentGroupId || currentGroupId === 'undefined' || currentGroupId !== raw.group_id) return;
 
           const msg = decryptIncoming(raw);
           
-          // Mark group message as read if from another user
-          if (msg.id && msg.user_id !== user?.id) {
-            if (socketRef.current?.connected && !messageReadEmittedRef.current.has(msg.id)) {
-              socketRef.current.emit('message_read', { message_id: msg.id });
-              messageReadEmittedRef.current.add(msg.id);
-            }
+          // Mark group message as read for messages from other users
+          if (msg.id && msg.user_id !== user?.id && socketRef.current?.connected && !messageReadEmittedRef.current.has(msg.id)) {
+            socketRef.current.emit('message_read', { message_id: msg.id });
+            messageReadEmittedRef.current.add(msg.id);
           }
           
           setMessages((cur) => {
             if (!msg) return cur;
 
             // Avoid duplicates by checking for existing message by real id
-            if (msg.id && cur.some((m) => m.id === msg.id)) return cur;
+            if (msg.id && cur.some((m) => m.id === msg.id)) {
+              console.debug('Group message already exists with id:', msg.id);
+              return cur;
+            }
 
             // Try to replace optimistic message by client_temp_id
             if (msg.client_temp_id) {
               const idx = cur.findIndex((m) => m.client_temp_id === msg.client_temp_id || m.id === msg.client_temp_id);
               if (idx !== -1) {
+                console.log('✓ Replacing optimistic group message:', msg.id, 'from temp:', msg.client_temp_id);
                 const oldId = cur[idx].id;
                 const next = [...cur];
                 next[idx] = { ...msg, delivery: 'delivered' };
                 window.storage.saveMessage(next[idx]).catch(() => {});
-                if (oldId && oldId !== msg.id) {
+                if (oldId && oldId !== msg.id && oldId.startsWith('ct-')) {
                   window.storage.removeMessage(oldId).catch(() => {});
                 }
                 return next;
               }
             }
 
-            // Append as new message
+            // Append as new message (handles messages from other users in the group)
+            console.log('✓ Adding new group message:', msg.id, 'from user:', msg.user_id);
             window.storage.saveMessage(msg).catch(() => {});
             return [...cur, msg];
           });
         });
 
-        // Group typing indicators
+        // Group typing indicators — filter to current group using ref
         socketRef.current.on('group_user_typing', (data: any) => {
           const { user_id, group_id } = data;
           if (!group_id || user_id === user?.id) return;
+          // Only process typing for the group currently being viewed
+          if (group_id !== groupIdRef.current) return;
           
           const typingKey = `group:${group_id}`;
           setTypingUsers((cur) => {
@@ -1477,24 +1492,45 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
+  // Keep route-param refs up to date so socket handlers (which close over these refs)
+  // always read the current groupId / conversationId without stale-closure issues.
+  useEffect(() => {
+    groupIdRef.current = groupId;
+    conversationIdRef.current = conversationId;
+  }, [groupId, conversationId]);
+
   // Join/leave conversation or group room
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket || (!conversationId && !groupId)) return;
 
-    // Join appropriate room based on type
-    if (groupId) {
-      socket.emit('join_group', groupId);
-    } else if (conversationId) {
-      socket.emit('join_conversation', conversationId);
+    const doJoin = () => {
+      if (groupId && groupId !== 'undefined') {
+        socket.emit('join_group', groupId);
+        console.log('✓ Emitted join_group for:', groupId);
+      } else if (conversationId && conversationId !== 'undefined') {
+        socket.emit('join_conversation', conversationId);
+        console.log('✓ Emitted join_conversation for:', conversationId);
+      }
+    };
+
+    if (socket.connected) {
+      doJoin();
+    } else {
+      // Register a one-time handler so join fires as soon as the socket connects
+      socket.once('connect', doJoin);
     }
 
     return () => {
-      if (socket) {
-        if (groupId) {
+      // Remove the pending one-time handler if the effect re-runs before connect
+      socket.off('connect', doJoin);
+      if (socket && socket.connected) {
+        if (groupId && groupId !== 'undefined') {
           socket.emit('leave_group', groupId);
-        } else if (conversationId) {
+          console.log('✓ Emitted leave_group for:', groupId);
+        } else if (conversationId && conversationId !== 'undefined') {
           socket.emit('leave_conversation', conversationId);
+          console.log('✓ Emitted leave_conversation for:', conversationId);
         }
       }
     };
