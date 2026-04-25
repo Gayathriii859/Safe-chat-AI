@@ -1049,7 +1049,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             // Silently handle - attempt to rejoin the group
             const currentGroupId = groupId;
             if (currentGroupId && socketRef.current?.connected) {
-              errorHandler.warn('User not group member - attempting to rejoin', { groupId: currentGroupId });
+              errorHandler.debug('User not group member - attempting to rejoin', { groupId: currentGroupId });
               socketRef.current.emit('join_group', currentGroupId);
             }
             // Don't show error toast for this specific error

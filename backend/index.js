@@ -1181,9 +1181,34 @@ io.on('connection', (socket) => {
         return socket.emit('error', { error: 'group_not_found', client_temp_id });
       }
 
-      const membership = await GroupMembers.findOne({ groupId: group._id, userId: socket.userId }).lean();
+      let membership = await GroupMembers.findOne({ groupId: group._id, userId: socket.userId }).lean();
+      
+      // If not a member, attempt to auto-add them (handles edge case of sending before join_group)
       if (!membership) {
-        return socket.emit('error', { error: 'not_group_member', client_temp_id });
+        try {
+          const memberId = uuidv4();
+          await GroupMembers.create({
+            id: memberId,
+            groupId: group._id,  // Use MongoDB ObjectId, not UUID
+            userId: socket.userId,
+            role: 'MEMBER'  // Use enum constant
+          });
+          membership = { groupId: group._id, userId: socket.userId, role: 'MEMBER' };
+          logger.info('auto_added_user_on_message', { groupId: group_id, groupMongoId: group._id, userId: socket.userId });
+        } catch (addError) {
+          // If auto-add fails due to duplicate, fetch the existing membership
+          if (addError.code === 11000) {
+            membership = await GroupMembers.findOne({ groupId: group._id, userId: socket.userId }).lean();
+            if (membership) {
+              logger.debug('User already member (race condition handled)', { groupId: group_id, userId: socket.userId });
+            } else {
+              return socket.emit('error', { error: 'not_group_member', client_temp_id });
+            }
+          } else {
+            logger.warn('send_group_message: Failed to auto-add user', { groupId: group_id, userId: socket.userId, error: addError.message });
+            return socket.emit('error', { error: 'not_group_member', client_temp_id });
+          }
+        }
       }
 
       if (!content && !file_url && (!ciphertext || !nonce || !sender_pubkey)) {
@@ -1516,9 +1541,10 @@ io.on('connection', (socket) => {
 
       const roomId = groupId ? `group:${groupId}` : `conversation:${conversationId}`;
       io.to(roomId).emit('message_deleted', {
-        messageId,
-        deletedAt: deletedMessage.deletedAt,
-        deletedBy: socket.userId
+        message_id: messageId,
+        user_id: socket.userId,
+        timestamp: new Date().toISOString(),
+        type: 'message_deleted'
       });
 
       logger.debug('Message deleted', { messageId, userId: socket.userId });
