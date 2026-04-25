@@ -1031,30 +1031,63 @@ io.on('connection', (socket) => {
     (async () => {
       try {
         const convs = await Conversation.find({ participant_ids: socket.userId }).lean();
+        const groups = await GroupMembers.find({ userId: socket.userId }).lean();
         const profile = await Profile.findOne({ user_id: socket.userId }).lean();
+        
+        // Calculate initial presence for this user
+        const onlinePeers = new Set();
+        if (Array.isArray(convs)) {
+          convs.forEach(c => {
+            if (c.participant_ids) {
+              c.participant_ids.forEach(id => {
+                if (global.onlineUsers[id] > 0) onlinePeers.add(id);
+              });
+            }
+          });
+        }
+        for (const gm of groups) {
+          if (!gm.groupId) continue;
+          try {
+            const members = await GroupMembers.find({ groupId: gm.groupId }).lean();
+            members.forEach(m => {
+               if (m.userId && global.onlineUsers[m.userId] > 0) onlinePeers.add(m.userId);
+            });
+          } catch(e) {}
+        }
+        socket.emit('initial_presence', Array.from(onlinePeers));
         
         // Validate convs is array before iteration
         if (!Array.isArray(convs)) {
           logger.warn('Presence notification: Conversation query returned non-array result', { userId: socket.userId, result: typeof convs });
-          return;
-        }
-        
-        for (const c of convs) {
-          try {
-            if (!c?.id) {
-              logger.warn('Presence notification: Conversation missing id field', { conversation: c });
-              continue;
+        } else {
+          for (const c of convs) {
+            try {
+              if (!c?.id) {
+                logger.warn('Presence notification: Conversation missing id field', { conversation: c });
+                continue;
+              }
+              socket.join(`conversation:${c.id}`);
+              io.to(`conversation:${c.id}`).emit('presence', { 
+                user_id: socket.userId,
+                username: profile?.username || 'Unknown',
+                online: true,
+                timestamp: new Date().toISOString()
+              });
+            } catch (convErr) {
+              logger.warn('Presence notification: Error processing individual conversation', { convId: c?.id, error: convErr.message });
             }
-            socket.join(`conversation:${c.id}`);
-            io.to(`conversation:${c.id}`).emit('presence', { 
-              user_id: socket.userId,
-              username: profile?.username || 'Unknown',
-              online: true,
-              timestamp: new Date().toISOString()
-            });
-          } catch (convErr) {
-            logger.warn('Presence notification: Error processing individual conversation', { convId: c?.id, error: convErr.message });
           }
+        }
+
+        // Notify groups
+        for (const gm of groups) {
+          if (!gm.groupId) continue;
+          io.to(`group:${gm.groupId}`).emit('presence', {
+            user_id: socket.userId,
+            username: profile?.username || 'Unknown',
+            online: true,
+            timestamp: new Date().toISOString()
+          });
         }
       } catch (e) {
         // Background operation failure - log but don't crash socket
@@ -1583,16 +1616,27 @@ io.on('connection', (socket) => {
           (async () => {
             try {
               const convs = await Conversation.find({ participant_ids: socket.userId }).lean();
+              const groups = await GroupMembers.find({ userId: socket.userId }).lean();
               const profile = await Profile.findOne({ user_id: socket.userId }).lean();
               
               if (!Array.isArray(convs)) {
                 logger.warn('Presence offline: convs not array', { result: typeof convs });
-                return;
+              } else {
+                for (const c of convs) {
+                  if (!c?.id) continue;
+                  io.to(`conversation:${c.id}`).emit('presence', { 
+                    user_id: socket.userId,
+                    username: profile?.username || 'Unknown',
+                    online: false,
+                    timestamp: new Date().toISOString(),
+                    reason
+                  });
+                }
               }
-              
-              for (const c of convs) {
-                if (!c?.id) continue;
-                io.to(`conversation:${c.id}`).emit('presence', { 
+
+              for (const gm of groups) {
+                if (!gm.groupId) continue;
+                io.to(`group:${gm.groupId}`).emit('presence', {
                   user_id: socket.userId,
                   username: profile?.username || 'Unknown',
                   online: false,

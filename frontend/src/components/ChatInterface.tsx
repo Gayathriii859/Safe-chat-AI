@@ -1004,6 +1004,17 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           }
         });
 
+        socketRef.current.on('initial_presence', (userIds: string[]) => {
+          setOnlineUsers((cur) => {
+            const updated = { ...cur };
+            // Mark these users as online
+            for (const uid of userIds) {
+              updated[uid] = true;
+            }
+            return updated;
+          });
+        });
+
         socketRef.current.on('connected', (data: any) => {
           // Connection confirmed
         });
@@ -2679,7 +2690,14 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                         <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-xs font-bold text-white flex-shrink-0">
                           {peerUsername?.charAt(0).toUpperCase() || 'U'}
                         </div>
-                        <span className="font-medium text-foreground truncate">{peerUsername}</span>
+                        <div className="flex items-center gap-1.5 font-medium text-foreground truncate">
+                          {peerUsername}
+                          {onlineUsers[peerId] ? (
+                            <span className="w-2.5 h-2.5 rounded-full bg-green-500 flex-shrink-0" title="Online"></span>
+                          ) : (
+                            <span className="w-2.5 h-2.5 rounded-full bg-gray-300 dark:bg-gray-600 flex-shrink-0" title="Offline"></span>
+                          )}
+                        </div>
                       </button>
                     ) : (
                       (() => {
@@ -3308,10 +3326,15 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                                   {(member.username || member.name)?.charAt(0).toUpperCase() || 'U'}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                  <p className="font-medium text-sm truncate text-foreground">
+                                  <div className="flex items-center gap-1.5 font-medium text-sm truncate text-foreground">
                                     {member.username || member.name}
                                     {isMyself && <span className="text-xs text-muted-foreground ml-1">(You)</span>}
-                                  </p>
+                                    {onlineUsers[member.user_id || member.userId] || isMyself ? (
+                                      <span className="w-2 h-2 rounded-full bg-green-500 flex-shrink-0" title="Online" />
+                                    ) : (
+                                      <span className="w-2 h-2 rounded-full bg-gray-300 dark:bg-gray-600 flex-shrink-0" title="Offline" />
+                                    )}
+                                  </div>
                                   <p className="text-xs text-muted-foreground truncate">
                                     {member.email || 'No email'}
                                   </p>
