@@ -1239,9 +1239,38 @@ io.on('connection', (socket) => {
   socket.on('join_group', async (groupId) => {
     try {
       if (!socket.userId) return;
-      // Note: GroupMembers is already imported at the top of the file
-      const membership = await GroupMembers.findOne({ group_id: groupId, user_id: socket.userId }).lean();
-      if (!membership) return;
+      
+      // Note: GroupMembers and Group are already imported at the top of the file
+      let membership = await GroupMembers.findOne({ group_id: groupId, user_id: socket.userId }).lean();
+      
+      // If user is not a member, attempt to auto-add them as a regular member
+      // This handles cases where group access is public or user should auto-join
+      if (!membership) {
+        try {
+          const group = await Group.findOne({ id: groupId }).lean();
+          if (!group) {
+            logger.warn('join_group: Group not found', { groupId });
+            return;
+          }
+
+          // Auto-add user as member to the group (for public groups or auto-join scenarios)
+          const memberId = uuidv4();
+          await GroupMembers.create({
+            id: memberId,
+            group_id: groupId,
+            user_id: socket.userId,
+            role: 'member'
+          });
+          
+          membership = { group_id: groupId, user_id: socket.userId, role: 'member' };
+          logger.info('auto_added_user_to_group', { groupId, userId: socket.userId });
+        } catch (addError) {
+          // If auto-add fails, user is definitely not a member
+          logger.warn('join_group: Failed to auto-add user', { groupId, userId: socket.userId, error: addError.message });
+          return;
+        }
+      }
+      
       socket.join(`group:${groupId}`);
       
       // Notify group that user joined

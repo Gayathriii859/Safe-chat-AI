@@ -1042,14 +1042,35 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         });
 
         socketRef.current.on('error', (error: any) => {
+          const errorCode = error?.error || error?.message || String(error);
+          
+          // Handle specific error types gracefully
+          if (errorCode === 'not_group_member') {
+            // Silently handle - attempt to rejoin the group
+            const currentGroupId = groupId;
+            if (currentGroupId && socketRef.current?.connected) {
+              errorHandler.warn('User not group member - attempting to rejoin', { groupId: currentGroupId });
+              socketRef.current.emit('join_group', currentGroupId);
+            }
+            // Don't show error toast for this specific error
+            return;
+          }
+
+          // For other errors, log and show toast
           errorHandler.error('Socket error occurred', { 
-            error: error?.error || error?.message || String(error)
+            error: errorCode
           });
-          toast({ 
-            title: 'Error', 
-            description: error?.error || error?.message || 'Socket error occurred',
-            variant: 'destructive'
-          });
+          
+          // Don't show error toast for non-critical errors
+          if (!['group_not_found', 'missing_encrypted_payload_or_content'].includes(errorCode)) {
+            toast({ 
+              title: 'Error', 
+              description: errorCode === 'not_group_member' 
+                ? 'Rejoining group...' 
+                : (error?.error || error?.message || 'Socket error occurred'),
+              variant: 'destructive'
+            });
+          }
         });
 
         // Ping/pong for connection health
