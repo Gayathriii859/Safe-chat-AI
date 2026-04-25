@@ -1435,10 +1435,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           // Stop typing before disconnect
           handleTypingStop();
           
-          // Only disconnect if socket is connected or attempting to connect
-          // Avoid disconnecting a socket that's still in the connection phase
-          // to prevent "WebSocket is closed before the connection is established" warnings
-          if (socketRef.current.connected || socketRef.current.io?.engine?.readyState === 'opening') {
+          // Check WebSocket readyState: 0=CONNECTING, 1=OPEN, 2=CLOSING, 3=CLOSED
+          // Only disconnect if socket is OPEN (1) or CONNECTING (0), not CLOSING (2) or CLOSED (3)
+          const readyState = socketRef.current.io?.engine?.ws?.readyState;
+          if (socketRef.current.connected || (readyState !== undefined && readyState < 2)) {
             socketRef.current.disconnect();
           }
         } catch (e) {
