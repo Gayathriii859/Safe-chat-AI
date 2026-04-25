@@ -837,11 +837,11 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           fetch(
             `${BACKEND_URL}/api/profiles?search=${encodeURIComponent(q)}&limit=10`,
             { headers: { Authorization: `Bearer ${token}` } }
-          ).catch(() => ({ ok: false })),
+          ).catch(() => ({ ok: false } as Response)),
           fetch(
             `${BACKEND_URL}/api/groups/search?search=${encodeURIComponent(q)}&limit=10`,
             { headers: { Authorization: `Bearer ${token}` } }
-          ).catch(() => ({ ok: false }))
+          ).catch(() => ({ ok: false } as Response))
         ]);
         
         if (!cancelled) {
@@ -1970,7 +1970,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     
     // Defer message fetching to next tick with proper isGroup flag
     Promise.resolve().then(() => fetchMessages(convId, isGroup)).catch((err) => {
-      logger.error('Error fetching messages', { convId, isGroup, error: err });
+      console.error('Error fetching messages', { convId, isGroup, error: err });
     });
   };
 
@@ -2136,7 +2136,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     ref={searchInputRef}
                     placeholder="Search users or groups..."
                     aria-label="Search for users or groups"
-                    aria-expanded={searchFocused && (searchResults.length > 0 || isSearching || searchError)}
+                    aria-expanded={!!(searchFocused && (searchResults.length > 0 || isSearching || searchError))}
                     aria-describedby={searchFocused ? 'search-hint' : undefined}
                     aria-autocomplete="list"
                     role="searchbox"
@@ -2663,7 +2663,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                   (() => {
                     const currentConvId = selectedConversationId || conversationId;
                     const conv = conversations.find((c) => c.conversation?.id === currentConvId);
-                    const conv_obj = conv?.conversation || {};
+                    const conv_obj: any = conv?.conversation || {};
                     const otherUserIds = (conv_obj.participant_ids || []).filter((id: string) => id !== user?.id);
                     const peerId = otherUserIds[0] || '';
                     const peerUsername = conv?.participants?.[0]?.username || 'User';
@@ -2717,7 +2717,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     // Get the peer user ID and username from the current conversation
                     const currentConvId = selectedConversationId || conversationId;
                     const conv = conversations.find((c) => c.conversation?.id === currentConvId);
-                    const conv_obj = conv?.conversation || {};
+                    const conv_obj: any = conv?.conversation || {};
                     const otherUserIds = (conv_obj.participant_ids || []).filter((id: string) => id !== user?.id);
                     const peerId =otherUserIds[0] || '';
                     const peerUsername = conv?.participants?.[0]?.username || 'User';
@@ -2909,7 +2909,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                           });
                         }
                       }}
-                      onFlag={async (messageId, reason) => {
+                      onFlag={async (messageId: string) => {
                         try {
                           const token = await window.storage.getItem('token');
                           const res = await fetch(`${BACKEND_URL}/api/messages/${messageId}/flag`, {
@@ -2918,7 +2918,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                               'Content-Type': 'application/json',
                               ...(token ? { Authorization: `Bearer ${token}` } : {}),
                             },
-                            body: JSON.stringify({ reason: reason || 'user_report' }),
+                            body: JSON.stringify({ reason: 'user_report' }),
                           });
                           if (res.ok) {
                             const json = await res.json();
