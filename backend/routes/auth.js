@@ -120,6 +120,7 @@ router.post(
     const ipAddress = req.ip;
 
     try {
+      console.log('[AUTH] Signup attempt:', { email, username, ipAddress });
       const result = await registerUser(email, password, name, username, ipAddress);
 
       res.status(201).json({
@@ -136,7 +137,8 @@ router.post(
       // TODO: Send verification email
       // await sendVerificationEmail(email, result.verificationToken);
     } catch (error) {
-      securityLogger.logFailedLogin(email, ipAddress, `Registration error: ${error.message}`);
+      console.error('[AUTH] Signup error:', error.message);
+      securityLogger.logFailedLogin(email, ipAddress, `Signup error: ${error.message}`);
       res.status(400).json({ 
         success: false,
         error: error.message 

@@ -14,6 +14,7 @@ import UserProfileModal from './UserProfileModal';
 import AddMemberModal from './AddMemberModal';
 import { MessageGroup, useMessageGroups } from './MessageGroup';
 import { VideoCallButton } from './VideoCallButton';
+import UserSearchDropdown from './UserSearchDropdown';
 import { analyzeMessage } from '../lib/ml-analyzer';
 import { profileSearchCache, normalizeSearchQuery } from '../lib/searchCache';
 import { deleteMessage, downloadFile, getFileNameFromUrl } from '../lib/securityUtils';
@@ -108,13 +109,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
   const [lastSentMessage, setLastSentMessage] = useState<{ content: string; timestamp: number } | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isModelLoaded, setIsModelLoaded] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<(Profile | any)[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [selectedSearchIndex, setSelectedSearchIndex] = useState(-1);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [searchFocused, setSearchFocused] = useState(false);
+  // Search state is now managed by <UserSearchDropdown> internally
   const [onlineUsers, setOnlineUsers] = useState<Record<string, boolean>>({});
   const [typingUsers, setTypingUsers] = useState<Record<string, Set<string>>>({}); // conversationId -> Set of userIds
   const [isConnected, setIsConnected] = useState(false);
@@ -186,7 +181,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         body: JSON.stringify({ public_key: pub }),
       });
     } catch (err) {
-      console.error('Upload public key failed:', err);
+      errorHandler.error('Upload public key failed:', err);
     }
   }, [BACKEND_URL]);
 
@@ -197,7 +192,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       const json = await res.json();
       return json.public_key || null;
     } catch (err) {
-      console.error('Fetch public key error:', err);
+      errorHandler.error('Fetch public key error:', err);
       return null;
     }
   }, [BACKEND_URL]);
@@ -283,10 +278,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
               setLoadingMessages(false);
               return;
             } else if (res.status === 403) {
-              console.error('No permission to access conversation:', cid);
+              errorHandler.error('No permission to access conversation:', cid);
               toast({ title: 'Error', description: 'You do not have permission to access this conversation.', variant: 'destructive' });
             } else {
-              console.error('Failed to fetch messages:', res.statusText);
+              errorHandler.error('Failed to fetch messages:', res.statusText);
               toast({ title: 'Error', description: 'Failed to load messages. Please try again.', variant: 'destructive' });
             }
             setLoadingMessages(false);
@@ -328,7 +323,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
           setLoadingMessages(false);
         } catch (err) {
-          console.error('Error fetching messages:', err);
+          errorHandler.error('Error fetching messages:', err);
           toast({ title: 'Error', description: 'Failed to load messages', variant: 'destructive' });
           setLoadingMessages(false);
         }
@@ -394,7 +389,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
         setLoadingMessages(false);
       } catch (err) {
-        console.error('Error fetching group messages:', err);
+        errorHandler.error('Error fetching group messages:', err);
         toast({ title: 'Error', description: 'Failed to load group messages. Please try again.', variant: 'destructive' });
         setLoadingMessages(false);
       }
@@ -409,7 +404,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
       const res = await fetch(`${BACKEND_URL}/api/conversations`, { headers });
       if (!res.ok) {
-        console.error('Failed to fetch conversations:', res.statusText);
+        errorHandler.error('Failed to fetch conversations:', res.statusText);
         // Only show toast for unexpected errors, not normal auth failures
         if (res.status !== 401) {
           toast({ title: 'Error', description: 'Failed to load conversations. Please refresh.', variant: 'destructive' });
@@ -432,7 +427,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
       setConversations(rows);
     } catch (err) {
-      console.error('Error fetching conversations:', err);
+      errorHandler.error('Error fetching conversations:', err);
       toast({ title: 'Error', description: 'Failed to load conversations. Please check your connection.', variant: 'destructive' });
     }
   }, [decryptIncoming, BACKEND_URL]);
@@ -446,7 +441,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
       const res = await fetch(`${BACKEND_URL}/api/groups/user/my-groups`, { headers });
       if (!res.ok) {
-        console.error('Failed to fetch groups:', res.statusText);
+        errorHandler.error('Failed to fetch groups:', res.statusText);
         if (res.status !== 401) {
           toast({ title: 'Error', description: 'Failed to load groups.', variant: 'destructive' });
         }
@@ -466,7 +461,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       
       setGroups(groupsData);
     } catch (err) {
-      console.error('Error fetching user groups:', err);
+      errorHandler.error('Error fetching user groups:', err);
       toast({ title: 'Error', description: 'Failed to load groups. Please check your connection.', variant: 'destructive' });
     } finally {
       setLoadingGroups(false);
@@ -492,7 +487,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       setSelectedGroupDetails(groupData);
       setGroupMembers(groupData.members || []);
     } catch (err) {
-      console.error('Error fetching group details:', err);
+      errorHandler.error('Error fetching group details:', err);
     } finally {
       setLoadingGroupMembers(false);
     }
@@ -647,12 +642,11 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       const convo = json.data;
       
       if (convo && convo.id) {
-        setSearchQuery('');
-        setSearchResults([]);
+        // (search is managed by UserSearchDropdown internally)
         navigate(`/chat/${convo.id}`);
       }
     } catch (err) {
-      console.error('Conversation create error:', err);
+      errorHandler.error('Conversation create error:', err);
       toast({ title: 'Error', description: 'Could not start conversation' });
     }
   }, [user, navigate, toast, BACKEND_URL]);
@@ -693,7 +687,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       try {
         token = window.storage ? await window.storage.getItem('token') : null;
       } catch (storageErr) {
-        console.warn('Failed to get token from storage, trying fallback:', storageErr);
+        errorHandler.warn('Failed to get token from storage, trying fallback:', storageErr);
         // Fallback: try localStorage
         token = localStorage.getItem('token');
       }
@@ -702,7 +696,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         throw new Error('Authentication token not found. Please sign in first.');
       }
 
-      console.log('Creating group:', trimmedName);
+      errorHandler.debug('Creating group:', trimmedName);
 
       const res = await fetch(`${BACKEND_URL}/api/groups/create`, {
         method: 'POST',
@@ -739,7 +733,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       navigate(`/chat/group/${json.data.group.id}`);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to create group';
-      console.error('Group creation error:', err);
+      errorHandler.error('Group creation error:', err);
       
       // Handle specific error cases
       let displayError = errorMessage;
@@ -796,105 +790,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     }
   }, [selectedConversationId, conversationId, groupId]);
 
-  // Improved debounced search with caching
-  useEffect(() => {
-    const q = normalizeSearchQuery(searchQuery);
-    
-    // Clear results if search is empty
-    if (!q) {
-      setSearchResults([]);
-      setSelectedSearchIndex(-1);
-      setSearchError(null);
-      return;
-    }
-
-    // Check cache first
-    const cached = profileSearchCache.get(q);
-    if (cached) {
-      setSearchResults(cached);
-      setSelectedSearchIndex(-1);
-      setIsSearching(false);
-      setSearchError(null);
-      return;
-    }
-
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        setIsSearching(true);
-        setSearchError(null);
-        const token = await window.storage.getItem('token');
-        
-        // If no token, show error
-        if (!token) {
-          setSearchError('Please log in to search');
-          setIsSearching(false);
-          return;
-        }
-        
-        // Fetch both users and groups in parallel
-        const [usersRes, groupsRes] = await Promise.all([
-          fetch(
-            `${BACKEND_URL}/api/profiles?search=${encodeURIComponent(q)}&limit=10`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ).catch(() => ({ ok: false } as Response)),
-          fetch(
-            `${BACKEND_URL}/api/groups/search?search=${encodeURIComponent(q)}&limit=10`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ).catch(() => ({ ok: false } as Response))
-        ]);
-        
-        if (!cancelled) {
-          let userResults = [];
-          let groupResults = [];
-          
-          // Process user results
-          if (usersRes.ok) {
-            const userData = await usersRes.json();
-            userResults = (userData.data || []).map((u: any) => ({ 
-              ...u, 
-              type: 'user',
-              id: u.user_id || u.id,
-              name: u.username 
-            }));
-          } else if (usersRes.status === 401) {
-            setSearchError('Session expired. Please log in again.');
-            setIsSearching(false);
-            return;
-          }
-          
-          // Process group results
-          if (groupsRes.ok) {
-            const groupData = await groupsRes.json();
-            groupResults = (groupData.data || []).map((g: any) => ({ ...g, type: 'group' }));
-          }
-          
-          // Combine results - users first, then groups
-          const combined = [...userResults, ...groupResults];
-          
-          // Cache the results
-          profileSearchCache.set(q, combined);
-          
-          setSearchResults(combined);
-          setSelectedSearchIndex(-1);
-          setSearchError(null);
-        }
-      } catch (err) {
-        console.error('Search error:', err);
-        if (!cancelled) {
-          setSearchError('Unable to search. Check your connection.');
-          setSearchResults([]);
-        }
-      } finally {
-        if (!cancelled) setIsSearching(false);
-      }
-    }, 400); // Increased debounce for better performance
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [searchQuery, BACKEND_URL]);
+  // Search is now handled by <UserSearchDropdown> — no useEffect needed here
 
   // Initialize component
   useEffect(() => {
@@ -923,7 +819,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         await analyzeMessage('test');
         if (mounted) setIsModelLoaded(true);
       } catch (e) {
-        console.error('ML analyzer load error:', e);
+        errorHandler.error('ML analyzer load error:', e);
         if (mounted) setIsModelLoaded(true);
       }
     })();
@@ -998,7 +894,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
           if (currentGroupId && currentGroupId !== 'undefined' && socketRef.current?.connected) {
             socketRef.current.emit('join_group', currentGroupId);
-            console.log('✓ Joined group room on connect:', currentGroupId);
+            errorHandler.debug('✓ Joined group room on connect:', currentGroupId);
           } else if (currentConvId && currentConvId !== 'undefined' && socketRef.current?.connected) {
             socketRef.current.emit('join_conversation', currentConvId);
           }
@@ -1207,7 +1103,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
 
           const msg = decryptIncoming(rawMessage);
 
-          console.log('✓ Received message_sent ACK:', msg.id, 'temp:', clientTempId);
+          errorHandler.debug('✓ Received message_sent ACK:', msg.id, 'temp:', clientTempId);
 
           setMessages((cur) => {
             // If message already exists by real id, update it (avoid duplicate)
@@ -1220,7 +1116,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             if (clientTempId) {
               const idx = cur.findIndex((m) => m.client_temp_id === clientTempId || m.id === clientTempId);
               if (idx !== -1) {
-                console.log('✓ Replaced optimistic message:', cur[idx].id, '→', msg.id);
+                errorHandler.debug('✓ Replaced optimistic message:', cur[idx].id, '→', msg.id);
                 const oldId = cur[idx].id;
                 const next = [...cur];
                 next[idx] = { ...msg, delivery: 'delivered' };
@@ -1233,7 +1129,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             }
 
             // If no optimistic found and no duplicate by id, append
-            console.log('✓ Appending new message from message_sent:', msg.id);
+            errorHandler.debug('✓ Appending new message from message_sent:', msg.id);
             window.storage.saveMessage({ ...msg, delivery: 'delivered' }).catch(() => {});
             return [...cur, { ...msg, delivery: 'delivered' }];
           });
@@ -1367,7 +1263,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             if (msg.client_temp_id) {
               const idx = cur.findIndex((m) => m.client_temp_id === msg.client_temp_id || m.id === msg.client_temp_id);
               if (idx !== -1) {
-                console.log('✓ Replacing optimistic group message:', msg.id, 'from temp:', msg.client_temp_id);
+                errorHandler.debug('✓ Replacing optimistic group message:', msg.id, 'from temp:', msg.client_temp_id);
                 const oldId = cur[idx].id;
                 const next = [...cur];
                 next[idx] = { ...msg, delivery: 'delivered' };
@@ -1380,7 +1276,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             }
 
             // Append as new message (handles messages from other users in the group)
-            console.log('✓ Adding new group message:', msg.id, 'from user:', msg.user_id);
+            errorHandler.debug('✓ Adding new group message:', msg.id, 'from user:', msg.user_id);
             window.storage.saveMessage(msg).catch(() => {});
             return [...cur, msg];
           });
@@ -1518,10 +1414,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     const doJoin = () => {
       if (groupId && groupId !== 'undefined') {
         socket.emit('join_group', groupId);
-        console.log('✓ Emitted join_group for:', groupId);
+        errorHandler.debug('✓ Emitted join_group for:', groupId);
       } else if (conversationId && conversationId !== 'undefined') {
         socket.emit('join_conversation', conversationId);
-        console.log('✓ Emitted join_conversation for:', conversationId);
+        errorHandler.debug('✓ Emitted join_conversation for:', conversationId);
       }
     };
 
@@ -1538,10 +1434,10 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
       if (socket && socket.connected) {
         if (groupId && groupId !== 'undefined') {
           socket.emit('leave_group', groupId);
-          console.log('✓ Emitted leave_group for:', groupId);
+          errorHandler.debug('✓ Emitted leave_group for:', groupId);
         } else if (conversationId && conversationId !== 'undefined') {
           socket.emit('leave_conversation', conversationId);
-          console.log('✓ Emitted leave_conversation for:', conversationId);
+          errorHandler.debug('✓ Emitted leave_conversation for:', conversationId);
         }
       }
     };
@@ -1771,13 +1667,13 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           }
         }
       } catch (err) {
-        console.error('Send error:', err);
+        errorHandler.error('Send error:', err);
         toast({ title: 'Error', description: 'Failed to send message' });
       } finally {
         setIsAnalyzing(false);
       }
     }).catch((err) => {
-      console.error('Deferred send error:', err);
+      errorHandler.error('Deferred send error:', err);
       setIsAnalyzing(false);
     });
   };
@@ -1824,7 +1720,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
           setUploadProgress((prev) => ({ ...prev, [file.name]: 100 }));
         }
       } catch (err) {
-        console.error('File upload error:', err);
+        errorHandler.error('File upload error:', err);
         toast({ title: 'Error', description: `Failed to upload ${file.name}` });
       }
     }
@@ -1960,7 +1856,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
         }
       }
     } catch (err) {
-      console.error('Voice message error:', err);
+      errorHandler.error('Voice message error:', err);
       toast({ title: 'Error', description: 'Failed to send voice message' });
     } finally {
       setIsAnalyzing(false);
@@ -1981,7 +1877,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
     
     // Defer message fetching to next tick with proper isGroup flag
     Promise.resolve().then(() => fetchMessages(convId, isGroup)).catch((err) => {
-      console.error('Error fetching messages', { convId, isGroup, error: err });
+      errorHandler.error('Error fetching messages', { convId, isGroup, error: err });
     });
   };
 
@@ -2115,293 +2011,37 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
             </div>
           )}
 
-          {/* Search - only show on conversation list view or desktop */}
+          {/* Search bar + action buttons — only on list view / desktop */}
           {(!showMobileChat || window.innerWidth >= 768) && (
-            <div className="mt-3 flex gap-2">
-              {/* Create Group Button */}
-              <Button
-                onClick={() => setShowGroupModal(true)}
-                className="flex-shrink-0 bg-primary hover:bg-primary/90"
-                title="Create a new group"
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                Group
-              </Button>
-              
-              {/* View All Groups Button */}
-              <Link to="/groups">
+            <div className="mt-3 space-y-2">
+              {/* Top row: Create Group + View Groups */}
+              <div className="flex gap-2">
                 <Button
-                  variant="outline"
-                  className="flex-shrink-0"
-                  title="View all groups"
+                  onClick={() => setShowGroupModal(true)}
+                  className="flex-shrink-0 bg-primary hover:bg-primary/90"
+                  title="Create a new group"
+                  size="sm"
                 >
-                  <Users className="w-4 h-4 mr-2" />
-                  Groups
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Group
                 </Button>
-              </Link>
-              
-              <div className="relative flex-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-                  <Input
-                    ref={searchInputRef}
-                    placeholder="Search users or groups..."
-                    aria-label="Search for users or groups"
-                    aria-expanded={!!(searchFocused && (searchResults.length > 0 || isSearching || searchError))}
-                    aria-describedby={searchFocused ? 'search-hint' : undefined}
-                    aria-autocomplete="list"
-                    role="searchbox"
-                    value={searchQuery}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                      setSearchQuery(e.target.value);
-                      setSelectedSearchIndex(-1);
-                    }}
-                    onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setSearchQuery('');
-                        setSelectedSearchIndex(-1);
-                        setSearchFocused(false);
-                        return;
-                      }
-
-                      if (!searchFocused || searchResults.length === 0) return;
-
-                      switch (e.key) {
-                        case 'ArrowDown':
-                          e.preventDefault();
-                          setSelectedSearchIndex((prev) =>
-                            prev < searchResults.length - 1 ? prev + 1 : 0
-                          );
-                          break;
-                        case 'ArrowUp':
-                          e.preventDefault();
-                          setSelectedSearchIndex((prev) =>
-                            prev > 0 ? prev - 1 : searchResults.length - 1
-                          );
-                          break;
-                        case 'Enter':
-                          e.preventDefault();
-                          if (selectedSearchIndex >= 0 && searchResults[selectedSearchIndex]) {
-                            const result = searchResults[selectedSearchIndex];
-                            if (result.type === 'user') {
-                              startConversationWith({
-                                user_id: result.id,
-                                username: result.name,
-                                avatar_url: result.avatar_url
-                              });
-                            } else {
-                              handleConversationClick(result.id, true);
-                            }
-                            setSearchQuery('');
-                            setSelectedSearchIndex(-1);
-                            setSearchFocused(false);
-                          }
-                          break;
-                        case 'Tab':
-                          setSearchFocused(false);
-                          break;
-                      }
-                    }}
-                    onFocus={() => setSearchFocused(true)}
-                    onBlur={() => setTimeout(() => setSearchFocused(false), 100)}
-                    className="w-full text-sm pl-10 pr-10 py-2.5 bg-background border border-input transition-all focus:border-primary focus:ring-1 focus:ring-primary/30"
-                    autoComplete="off"
-                  />
-                  {isSearching && (
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1" aria-hidden="true">
-                      <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  )}
-                  {searchQuery && !isSearching && (
-                    <button
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedSearchIndex(-1);
-                        searchInputRef.current?.focus();
-                      }}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                      aria-label="Clear search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                <Link to="/groups">
+                  <Button variant="outline" className="flex-shrink-0" title="View all groups" size="sm">
+                    <Users className="w-4 h-4 mr-1.5" />
+                    Groups
+                  </Button>
+                </Link>
               </div>
 
-              {/* Search Results Dropdown */}
-              {searchFocused && (searchResults.length > 0 || isSearching || searchError) && (
-                <div 
-                  className="absolute z-50 mt-2 w-full left-0 right-0 bg-card border border-border rounded-lg shadow-2xl max-h-96 overflow-y-auto"
-                  role="listbox"
-                  aria-label="Search results"
-                >
-                  {isSearching ? (
-                    <div className="p-6 text-center">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                        <span className="text-sm text-muted-foreground">Searching...</span>
-                      </div>
-                    </div>
-                  ) : searchError ? (
-                    <div className="p-4 text-sm text-destructive text-center bg-destructive/10">
-                      {searchError}
-                    </div>
-                  ) : searchResults.length > 0 ? (
-                    <div className="py-2">
-                      {(() => {
-                        const users = searchResults.filter(r => r.type === 'user');
-                        const groups = searchResults.filter(r => r.type === 'group');
-                        
-                        return (
-                          <>
-                            {/* Users Section */}
-                            {users.length > 0 && (
-                              <>
-                                <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                                  Users
-                                </div>
-                                {users.map((result, idx) => {
-                                  const actualIndex = searchResults.indexOf(result);
-                                  return (
-                                    <div
-                                      key={`${result.type}-${result.id}`}
-                                      className={`px-3 py-2 cursor-pointer transition-colors border-l-4 ${
-                                        selectedSearchIndex === actualIndex
-                                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-l-emerald-500 bg-opacity-100'
-                                          : 'hover:bg-accent/50 border-l-transparent'
-                                      }`.trim()}
-                                      onClick={() => {
-                                        startConversationWith({
-                                          user_id: result.id,
-                                          username: result.name,
-                                          avatar_url: result.avatar_url
-                                        });
-                                        setSearchQuery('');
-                                        setSelectedSearchIndex(-1);
-                                        setSearchFocused(false);
-                                      }}
-                                      onMouseEnter={() => setSelectedSearchIndex(actualIndex)}
-                                      role="option"
-                                      aria-selected={selectedSearchIndex === actualIndex}
-                                      tabIndex={-1}
-                                    >
-                                      <div className="flex items-center justify-between gap-3 min-w-0">
-                                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                                          <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center text-sm font-bold text-white flex-shrink-0">
-                                            {result.name?.[0]?.toUpperCase() || '?'}
-                                          </div>
-                                          <div className="flex-1 min-w-0">
-                                            <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground truncate">
-                                              {result.name}
-                                              {onlineUsers[result.id] ? (
-                                                <span className="w-2 h-2 rounded-full bg-green-500 flex-shrink-0" title="Online" />
-                                              ) : (
-                                                <span className="w-2 h-2 rounded-full bg-gray-300 dark:bg-gray-600 flex-shrink-0" title="Offline" />
-                                              )}
-                                            </div>
-                                            <div className="text-xs text-muted-foreground truncate">
-                                              {result.email}
-                                            </div>
-                                          </div>
-                                        </div>
-                                        <span className="text-xs font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 rounded-full whitespace-nowrap flex-shrink-0">
-                                          User
-                                        </span>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </>
-                            )}
-
-                            {/* Groups Section */}
-                            {groups.length > 0 && (
-                              <>
-                                {users.length > 0 && <div className="my-1 border-t border-border/50" />}
-                                <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                                  Groups
-                                </div>
-                                {groups.map((result, idx) => {
-                                  const actualIndex = searchResults.indexOf(result);
-                                  return (
-                                    <div
-                                      key={`${result.type}-${result.id}`}
-                                      className={`px-3 py-2 cursor-pointer transition-colors border-l-4 ${
-                                        selectedSearchIndex === actualIndex
-                                          ? 'bg-blue-50 dark:bg-blue-950/40 border-l-blue-500 bg-opacity-100'
-                                          : 'hover:bg-accent/50 border-l-transparent'
-                                      }`.trim()}
-                                      onClick={() => {
-                                        handleConversationClick(result.id, true);
-                                        setSearchQuery('');
-                                        setSelectedSearchIndex(-1);
-                                        setSearchFocused(false);
-                                      }}
-                                      onMouseEnter={() => setSelectedSearchIndex(actualIndex)}
-                                      role="option"
-                                      aria-selected={selectedSearchIndex === actualIndex}
-                                      tabIndex={-1}
-                                    >
-                                      <div className="flex items-center justify-between gap-3 min-w-0">
-                                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                                          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center flex-shrink-0">
-                                            <Users className="w-5 h-5 text-white" />
-                                          </div>
-                                          <div className="flex-1 min-w-0">
-                                            <div className="text-sm font-semibold text-foreground truncate">
-                                              {result.name}
-                                            </div>
-                                            <div className="flex items-center justify-between gap-2">
-                                              {result.description ? (
-                                                <div className="text-xs text-muted-foreground truncate">
-                                                  {result.description}
-                                                </div>
-                                              ) : (
-                                                <div className="text-xs text-muted-foreground/70">
-                                                  No description
-                                                </div>
-                                              )}
-                                              <div className="text-xs text-muted-foreground whitespace-nowrap">
-                                                {result.member_count || 0} members
-                                              </div>
-                                            </div>
-                                          </div>
-                                        </div>
-                                        <span className="text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-full whitespace-nowrap flex-shrink-0">
-                                          Group
-                                        </span>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-                  ) : searchQuery ? (
-                    <div className="p-6 text-center">
-                      <div className="w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center mx-auto mb-3">
-                        <Search className="w-6 h-6 text-muted-foreground" />
-                      </div>
-                      <p className="text-sm font-medium text-foreground">No results found</p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Try searching with a different username, email, or group name
-                      </p>
-                    </div>
-                  ) : null}
-                  {searchResults.length > 0 && !isSearching && (
-                    <div className="px-3 py-2 border-t border-border/50 text-xs text-muted-foreground bg-muted/30 flex items-center justify-between">
-                      <span>
-                        {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} found
-                      </span>
-                      <span className="text-xs text-muted-foreground/70">↓↑ to navigate • ⏎ to select</span>
-                    </div>
-                  )}
-                </div>
-              )}
+              {/* Search dropdown */}
+              <UserSearchDropdown
+                backendUrl={BACKEND_URL}
+                onlineUsers={onlineUsers}
+                onSelectUser={(userId, username, avatarUrl) => {
+                  startConversationWith({ user_id: userId, username, avatar_url: avatarUrl });
+                }}
+                onSelectGroup={(groupId) => handleConversationClick(groupId, true)}
+              />
             </div>
           )}
 
@@ -2760,7 +2400,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                     variant="ghost"
                     onClick={() => {
                       // Audio call feature to be implemented
-                      console.log('Audio call initiated');
+                      errorHandler.debug('Audio call initiated');
                     }}
                     className="bg-green-600 hover:bg-green-700 text-white"
                     title="Start audio call"
@@ -2818,7 +2458,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                           // Socket emit failed (non-blocking)
                         }
                       } catch (e) {
-                        console.error('Failed to clear conversation', e);
+                        errorHandler.error('Failed to clear conversation', e);
                         toast({ title: 'Error', description: 'Could not clear conversation' });
                       }
                     }}
@@ -2864,7 +2504,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                         URL.revokeObjectURL(url);
                         toast({ title: 'Export', description: `Downloaded ${rows.length} messages to ${filename}` });
                       } catch (err) {
-                        console.error('Export failed', err);
+                        errorHandler.error('Export failed', err);
                         toast({ title: 'Export failed', description: String(err) });
                       }
                     }}
@@ -2924,7 +2564,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                             });
                           }
                         } catch (err) {
-                          console.error('Delete error', err);
+                          errorHandler.error('Delete error', err);
                           toast({ 
                             title: 'Error', 
                             description: 'Could not delete message',
@@ -2959,7 +2599,7 @@ export default function ChatInterface({ onSocketReady }: ChatInterfaceProps): JS
                             toast({ title: 'Error', description: 'Could not flag message' });
                           }
                         } catch (err) {
-                          console.error('Flag error', err);
+                          errorHandler.error('Flag error', err);
                           toast({ title: 'Error', description: 'Could not flag message' });
                         }
                       }}

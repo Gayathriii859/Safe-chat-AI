@@ -129,7 +129,6 @@ const authenticate = async (req, res, next) => {
 
     // Validate that user has an ID field (critical for permission checks)
     if (!user.id) {
-      logger.error('User missing id field', { userId: user._id });
       console.error('[AUTH_MIDDLEWARE] User record invalid - missing id field', {
         mongoId: user._id,
         email: user.email
@@ -158,7 +157,6 @@ const authenticate = async (req, res, next) => {
       error: error.message,
       stack: error.stack?.slice(0, 200)
     });
-    logger.error('Auth error', { error: error.message });
     return res.status(401).json({ error: 'Authentication failed' });
   }
 };
@@ -208,8 +206,9 @@ const optionalAuth = async (req, res, next) => {
     
     if (token) {
       const decoded = verifyToken(token, 'access');
-      if (decoded) {
-        const user = await User.findById(decoded.userId);
+      if (decoded && decoded.id) {
+        // Look up by custom UUID 'id' field (tokens are signed with { id: user.id })
+        const user = await User.findOne({ id: decoded.id });
         if (user?.isActive) {
           req.user = user;
         }

@@ -11,8 +11,9 @@ const handleValidationErrors = (req, res, next) => {
     return res.status(400).json({ 
       error: 'Validation failed',
       errors: errors.array().map(err => ({
-        field: err.param,
-        message: err.msg
+        field: err.param || err.path || 'unknown',
+        message: err.msg,
+        value: err.value
       }))
     });
   }
@@ -42,10 +43,19 @@ const sanitizeInput = (input) => {
 
 /**
  * Sanitize request body
+ * NOTE: Password fields are intentionally excluded from HTML sanitization
+ * to prevent validator.escape() from converting special chars (e.g. @ ! $ % * ? &)
+ * into HTML entities, which would break bcrypt password comparison.
  */
+const PASSWORD_FIELDS = new Set(['password', 'newPassword', 'oldPassword', 'currentPassword', 'confirmPassword']);
+
 const sanitizeBody = (req, res, next) => {
   const sanitize = (obj) => {
     for (let key in obj) {
+      if (PASSWORD_FIELDS.has(key)) {
+        // Never mutate password fields — pass them through as-is
+        continue;
+      }
       if (typeof obj[key] === 'string') {
         obj[key] = sanitizeInput(obj[key]);
       } else if (typeof obj[key] === 'object' && obj[key] !== null) {
@@ -57,6 +67,7 @@ const sanitizeBody = (req, res, next) => {
   if (req.body) sanitize(req.body);
   next();
 };
+
 
 /**
  * Authentication Validators
@@ -80,12 +91,12 @@ const validatePasswordStrength = () => {
   return body('password')
     .custom((value) => {
       if (!value) throw new Error('Password is required');
-      if (value.length < 8) throw new Error('Password must be at least 8 characters');
-      if (!(/[a-z]/.test(value))) throw new Error('Password must contain lowercase letter');
-      if (!(/[A-Z]/.test(value))) throw new Error('Password must contain uppercase letter');
-      if (!(/\d/.test(value))) throw new Error('Password must contain number');
-      if (!(/[@$!%*?&]/.test(value))) throw new Error('Password must contain special character');
-      if (value.length > 128) throw new Error('Password is too long');
+      if (value.length < 8) throw new Error('Password must be at least 8 characters long');
+      if (!(/[a-z]/.test(value))) throw new Error('Password must contain at least one lowercase letter (a-z)');
+      if (!(/[A-Z]/.test(value))) throw new Error('Password must contain at least one uppercase letter (A-Z)');
+      if (!(/\d/.test(value))) throw new Error('Password must contain at least one number (0-9)');
+      if (!(/[@$!%*?&]/.test(value))) throw new Error('Password must contain at least one special character: @ $ ! % * ? &');
+      if (value.length > 128) throw new Error('Password is too long (max 128 characters)');
       return true;
     });
 };

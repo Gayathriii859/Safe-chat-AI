@@ -161,7 +161,7 @@ const Auth = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4 relative overflow-hidden">
+    <div className="min-h-screen flex items-center justify-center bg-background p-4 relative overflow-hidden">
       {/* Background blobs */}
       <div className="absolute top-0 left-0 w-full h-full pointer-events-none -z-10">
         <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-primary/10 rounded-full blur-[100px]" />
@@ -173,32 +173,32 @@ const Auth = () => {
           <Button 
             variant="ghost" 
             size="sm" 
-            className="absolute top-8 left-4 sm:left-8 text-slate-500 hover:text-primary transition-colors hover:bg-transparent"
+            className="absolute top-8 left-4 sm:left-8 text-muted-foreground hover:text-primary transition-colors hover:bg-transparent"
             onClick={() => navigate('/')}
           >
             <ArrowLeft className="w-4 h-4 mr-2" />
             Back to Home
           </Button>
 
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-3xl shadow-xl shadow-primary/5 border border-slate-100 dark:border-slate-800">
+          <div className="bg-card p-4 rounded-3xl shadow-xl shadow-primary/5 border border-border">
             <Shield className="w-10 h-10 text-primary" />
           </div>
           
           <div className="text-center space-y-1">
-            <h1 className="text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-3xl font-black tracking-tight text-foreground">
               Safe Chat AI
             </h1>
-            <p className="text-slate-500 dark:text-slate-400 font-medium">
+            <p className="text-muted-foreground font-medium">
               {isLogin ? 'Sign in to continue your secure conversations' : 'Join the safest communication platform'}
             </p>
           </div>
         </div>
 
-        <Card className="border-none shadow-2xl shadow-slate-200 dark:shadow-none bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl p-8 rounded-[2rem] border border-white dark:border-slate-800">
+        <Card className="border shadow-2xl bg-card/90 backdrop-blur-xl p-8 rounded-[2rem] border-border">
           <form onSubmit={handleSubmit} className="space-y-5">
             {!isLogin && (
               <div className="space-y-2">
-                <Label htmlFor="username" className="text-xs font-black uppercase tracking-widest ml-1 text-slate-500">Username</Label>
+                <Label htmlFor="username" className="text-xs font-black uppercase tracking-widest ml-1 text-foreground/70">Username</Label>
                 <div className="relative group">
                   <User className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors" />
                   <Input
@@ -207,7 +207,7 @@ const Auth = () => {
                     placeholder="alex_safe"
                     value={username}
                     onChange={(e: ChangeEvent<HTMLInputElement>) => setUsername(e.target.value)}
-                    className="pl-11 h-12 bg-slate-50/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium"
+                    className="pl-11 h-12 bg-muted/40 border-border rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium text-foreground placeholder:text-muted-foreground"
                     autoComplete="username"
                     required={!isLogin}
                   />
@@ -216,16 +216,16 @@ const Auth = () => {
             )}
 
             <div className="space-y-2">
-              <Label htmlFor="email" className="text-xs font-black uppercase tracking-widest ml-1 text-slate-500">Email Address</Label>
+              <Label htmlFor="email" className="text-xs font-black uppercase tracking-widest ml-1 text-foreground/70">Email Address</Label>
               <div className="relative group">
-                <Mail className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors" />
+                <Mail className="absolute left-3.5 top-3 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
                 <Input
                   id="email"
                   type="email"
                   placeholder="name@example.com"
                   value={email}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setEmail(e.target.value)}
-                  className="pl-11 h-12 bg-slate-50/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium"
+                  className="pl-11 h-12 bg-muted/40 border-border rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium text-foreground placeholder:text-muted-foreground"
                   autoComplete="email"
                   required
                 />
@@ -234,18 +234,18 @@ const Auth = () => {
 
             <div className="space-y-2">
               <div className="flex justify-between items-center ml-1">
-                <Label htmlFor="password" className="text-xs font-black uppercase tracking-widest text-slate-500">Password</Label>
+                <Label htmlFor="password" className="text-xs font-black uppercase tracking-widest text-foreground/70">Password</Label>
                 {isLogin && <button type="button" className="text-[10px] font-bold text-primary hover:underline">Forgot?</button>}
               </div>
               <div className="relative group">
-                <Lock className="absolute left-3.5 top-3 w-4 h-4 text-slate-400 group-focus-within:text-primary transition-colors" />
+                <Lock className="absolute left-3.5 top-3 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
                 <Input
                   id="password"
                   type="password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
-                  className="pl-11 h-12 bg-slate-50/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium"
+                  className="pl-11 h-12 bg-muted/40 border-border rounded-xl focus:ring-2 focus:ring-primary/20 transition-all font-medium text-foreground placeholder:text-muted-foreground"
                   autoComplete="current-password"
                   required
                 />
@@ -255,7 +255,7 @@ const Auth = () => {
             {!isLogin && (
               <div className="flex items-start gap-3 p-3 bg-primary/5 rounded-xl border border-primary/10">
                 <CheckCircle2 className="w-4 h-4 text-primary mt-0.5" />
-                <p className="text-[10px] font-medium text-slate-600 dark:text-slate-400 leading-normal">
+                <p className="text-[10px] font-medium text-muted-foreground leading-normal">
                   By signing up, you agree to our safety guidelines and the interception of harmful content.
                 </p>
               </div>
@@ -280,7 +280,7 @@ const Auth = () => {
                     <div className="w-full border-t border-slate-200 dark:border-slate-700"></div>
                   </div>
                   <div className="relative flex justify-center text-xs uppercase">
-                    <span className="px-2 bg-white dark:bg-slate-900 text-slate-500 font-medium">Or continue with</span>
+                    <span className="px-2 bg-card text-muted-foreground font-medium">Or continue with</span>
                   </div>
                 </div>
 
@@ -321,7 +321,7 @@ const Auth = () => {
           </form>
 
           <div className="mt-8 text-center">
-            <p className="text-sm font-medium text-slate-500">
+            <p className="text-sm font-medium text-muted-foreground">
               {isLogin ? "Don't have an account?" : "Already have an account?"}
               <button
                 type="button"
@@ -339,7 +339,7 @@ const Auth = () => {
           </div>
         </Card>
 
-        <p className="text-center text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em]">
+        <p className="text-center text-[10px] font-bold text-muted-foreground/60 uppercase tracking-[0.2em]">
           End-to-End Encrypted & AI Moderated
         </p>
       </div>

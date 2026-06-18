@@ -1,5 +1,13 @@
 require('dotenv').config();
+
+// ===== DNS FIX: Override system DNS with reliable public servers =====
+// The system DNS may not support SRV record lookups required by mongodb+srv://
+// This MUST run before any mongoose/mongodb connection attempt.
+const dns = require('dns');
+dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+
 const express = require('express');
+
 const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -122,7 +130,8 @@ app.use(helmet({
   noSniff: true,
   xssFilter: true,
   dnsPrefetchControl: { allow: false },
-  permittedCrossDomainPolicies: false
+  permittedCrossDomainPolicies: false,
+  crossOriginOpenerPolicy: false // FIX: Disable COOP to allow OAuth popups
 }));
 
 // 2. COMPRESSION - GZIP Response Compression
@@ -944,36 +953,43 @@ io.use((socket, next) => {
   }
 });
 
-// ===== MONGODB CONNECTION (AFTER SERVER SETUP) =====
-// Connect to MongoDB after server and Socket.IO are ready to receive connections
-// MONGO_URI already declared at top of file - reuse it
+// ===== MONGODB ATLAS CONNECTION =====
+async function connectDB() {
+  const uri = MONGO_URI;
 
-mongoose.connect(MONGO_URI, { 
-  useNewUrlParser: true, 
-  useUnifiedTopology: true,
-  serverSelectionTimeoutMS: 15000,   // Increased from 5s to 15s for production reliability
-  socketTimeoutMS: 120000,            // Increased from 45s to 120s for slow queries
-  connectTimeoutMS: 30000,            // Increased from 10s to 30s for initial connect
-  maxPoolSize: 10,                    // Connection pooling for better performance
-  minPoolSize: 5,                     // Minimum connections to maintain
-  maxIdleTimeMS: 60000,               // Close idle connections after 60s
-  retryWrites: true,                  // Enable automatic retries
-  retryReads: true,                   // Enable read retries
-  compressors: 'snappy,zlib'          // Enable compression for network efficiency
-})
-  .then(() => {
-    logger.info('✅ Connected to MongoDB');
-    // Start server only after DB connection succeeds
+  if (!uri || !uri.startsWith('mongodb')) {
+    logger.error('❌ MONGO_URI is not set or invalid. Please check your .env file.');
+    process.exit(1);
+  }
+
+  logger.info('🔌 Connecting to MongoDB Atlas...');
+
+  try {
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 30000,   // 30s to find a server
+      socketTimeoutMS:          120000,  // 2min socket timeout
+      connectTimeoutMS:         30000,   // 30s initial connect
+      maxPoolSize:              10,      // Max 10 connections in pool
+      minPoolSize:              2,       // Keep min 2 connections alive
+      maxIdleTimeMS:            60000,   // Close idle connections after 60s
+      heartbeatFrequencyMS:     10000,   // Check server health every 10s
+    });
+
+    logger.info('✅ Connected to MongoDB Atlas');
+
+    // Start HTTP server only after successful DB connection
     server.listen(PORT, () => {
-      logger.info('✅ Backend server listening on port', { port: PORT });
+      logger.info(`✅ Backend server listening on port ${PORT}`);
       logger.info('🚀 Backend is ready to accept connections');
     });
-  })
-  .catch((err) => {
-    logger.error('❌ MongoDB connection error', { error: err.message });
-    logger.error('❌ Backend startup failed - unable to connect to database');
-    process.exit(1); // Exit if DB fails
-  });
+  } catch (err) {
+    logger.error('❌ Failed to connect to MongoDB Atlas', { error: err.message });
+    logger.error('   → Check your MONGO_URI and ensure your IP is whitelisted in Atlas');
+    process.exit(1);
+  }
+}
+connectDB();
+
 
 // ===== CONNECTION ERROR HANDLERS =====
 // Handle connection drops and recovery
@@ -2177,18 +2193,23 @@ app.post('/api/auth/google', async (req, res) => {
   const { googleToken } = req.body;
   
   if (!googleToken) {
+    logger.error('[GOOGLE AUTH] Missing googleToken in request body');
     return res.status(400).json({ error: 'missing googleToken' });
   }
 
   if (!GOOGLE_CLIENT_ID) {
+    logger.error('[GOOGLE AUTH] Missing GOOGLE_CLIENT_ID environment variable');
     return res.status(500).json({ error: 'Google OAuth not configured (missing CLIENT_ID)' });
   }
 
   if (!process.env.GOOGLE_CLIENT_SECRET) {
+    logger.error('[GOOGLE AUTH] Missing GOOGLE_CLIENT_SECRET environment variable');
     return res.status(500).json({ error: 'Google OAuth not configured (missing CLIENT_SECRET)' });
   }
 
   try {
+    logger.info('[GOOGLE AUTH] Attempting to verify token:', { googleToken: googleToken?.substring(0, 20) + '...' });
+    
     // googleToken is now an authorization code from the auth-code flow
     // We need to exchange it for tokens using Google's token endpoint
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -2204,10 +2225,17 @@ app.post('/api/auth/google', async (req, res) => {
     });
 
     const tokenData = await tokenResponse.json();
+    logger.info('[GOOGLE AUTH] Token exchange response:', { hasIdToken: !!tokenData.id_token, error: tokenData?.error });
 
     if (!tokenData.id_token) {
-      logger.error('Google token exchange failed', { error: tokenData?.error, errorDescription: tokenData?.error_description });
-      return res.status(400).json({ error: tokenData?.error_description || 'Failed to exchange authorization code' });
+      logger.error('[GOOGLE AUTH] Failed to exchange authorization code:', { 
+        error: tokenData?.error, 
+        errorDescription: tokenData?.error_description 
+      });
+      return res.status(400).json({ 
+        error: tokenData?.error_description || 'Failed to exchange authorization code',
+        details: tokenData?.error
+      });
     }
 
     // Verify the ID token
@@ -2221,14 +2249,18 @@ app.post('/api/auth/google', async (req, res) => {
     const googleId = payload.sub; // Google's unique user ID
 
     if (!googleEmail) {
+      logger.error('[GOOGLE AUTH] Google token missing email');
       return res.status(400).json({ error: 'Google token missing email' });
     }
+
+    logger.info('[GOOGLE AUTH] Successfully verified token for:', { googleEmail });
 
     // Find or create user with Google email
     let user = await User.findOne({ email: googleEmail });
 
     if (!user) {
       // New user - create account
+      logger.info('[GOOGLE AUTH] Creating new user from Google OAuth:', { googleEmail });
       const googleName = payload.name || googleEmail.split('@')[0];
       let username = googleName.replace(/\s+/g, '_').toLowerCase();
       
@@ -2255,13 +2287,14 @@ app.post('/api/auth/google', async (req, res) => {
 
     // Generate JWT token
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
-    res.json({ token, user: { id: user.id, email: user.email } });
+    logger.info('[GOOGLE AUTH] Successfully authenticated user:', { userId: user.id });
+    res.json({ token, user: { id: user.id, email: user.email, username: user.username } });
   } catch (err) {
-    logger.error('Google auth error', { error: err.message });
+    logger.error('[GOOGLE AUTH] Authentication error:', { error: err.message, stack: err.stack });
     if (err.message?.includes('Invalid audience')) {
-      return res.status(400).json({ error: 'invalid token' });
+      return res.status(400).json({ error: 'invalid token', details: 'Invalid audience' });
     }
-    res.status(400).json({ error: 'Google authentication failed' });
+    res.status(400).json({ error: 'Google authentication failed', details: err.message });
   }
 });
 
@@ -2480,11 +2513,12 @@ app.get('/api/users/search', authMiddleware, async (req, res) => {
     // Escape special regex characters to prevent injection
     q = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    let query = {};
+    let searchClause = {};
+    let excludeClause = {};
 
     if (q && q.trim()) {
       // Search by username, email, or user_id (case-insensitive)
-      query = {
+      searchClause = {
         $or: [
           { username: { $regex: q, $options: 'i' } },
           { email: { $regex: q, $options: 'i' } },
@@ -2493,13 +2527,19 @@ app.get('/api/users/search', authMiddleware, async (req, res) => {
       };
     }
 
-    // Exclude current user from results
+    // Exclude current user from results — use a separate clause to avoid
+    // overwriting the `id` key that is part of the $or search clause above
     if (currentUserId) {
-      query.id = { $ne: currentUserId };
+      excludeClause = { id: { $ne: currentUserId } };
     }
 
+    // Combine clauses safely
+    const finalQuery = (Object.keys(searchClause).length && Object.keys(excludeClause).length)
+      ? { $and: [searchClause, excludeClause] }
+      : { ...searchClause, ...excludeClause };
+
     // Fetch users with profiles
-    const users = await User.find(query)
+    const users = await User.find(finalQuery)
       .select('id username email created_at')
       .lean()
       .limit(limit);

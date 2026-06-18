@@ -128,46 +128,67 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const data = await res.json();
       console.log('Signup response:', data, 'Status:', res.status);
       
-      // Do NOT auto-sign-in the user after signup. Require explicit sign-in for better UX/security.
-      // Return success if the backend accepted the signup (even if it returned a token).
-      if (data?.token || data?.user) {
-        return { error: null };
+      // Check if response was successful
+      if (!res.ok) {
+        // Handle detailed validation errors from backend
+        if (data?.errors && Array.isArray(data.errors)) {
+          const errorMessages = data.errors.map((e: any) => `${e.field}: ${e.message}`).join(', ');
+          console.error('Signup validation errors:', errorMessages);
+          return { error: errorMessages };
+        }
+        const errorMsg = data?.error || data?.message || `Signup failed (${res.status})`;
+        console.error('Signup error:', errorMsg);
+        return { error: errorMsg };
       }
       
-      // Handle detailed validation errors
-      if (data?.errors && Array.isArray(data.errors)) {
-        const errorMessages = data.errors.map((e: any) => `${e.field}: ${e.message}`).join(', ');
-        return { error: errorMessages };
+      // Do NOT auto-sign-in the user after signup. Require explicit sign-in for better UX/security.
+      // Return success if the backend accepted the signup (even if it returned a token).
+      if (data?.token || data?.user || data?.success) {
+        return { error: null };
       }
       
       return { error: data?.error || 'Sign up failed' };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error('Signup exception:', errMsg);
+      return { error: errMsg };
     }
   };
 
   const signInWithGoogle = async (googleToken: string) => {
     try {
+      console.log('Attempting Google sign-in with token:', googleToken?.substring(0, 20) + '...');
       const res = await fetch(`${BACKEND_URL}/api/auth/google`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ googleToken }),
       });
       const data = await res.json();
-      if (data?.token) {
-        await window.storage.setItem('token', data.token);
+      console.log('Google sign-in response status:', res.status, 'Data:', data);
+      
+      if (!res.ok) {
+        const errorMsg = data?.error || data?.message || `Google sign-in failed (${res.status})`;
+        console.error('Google sign-in error:', errorMsg);
+        return { error: errorMsg };
+      }
+      
+      if (data?.token || data?.accessToken) {
+        const token = data.token || data.accessToken;
+        await window.storage.setItem('token', token);
         // Cache user data for persistence across page refreshes
         if (data.user) {
           await window.storage.setItem('user', JSON.stringify(data.user));
         }
         setUser(data.user);
-        setSession({ token: data.token });
+        setSession({ token });
         navigate('/');
         return { error: null };
       }
       return { error: data?.error || 'Google sign in failed' };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error('Google sign-in exception:', errMsg);
+      return { error: errMsg };
     }
   };
 
